@@ -12,7 +12,7 @@ The examples were tested with Docker Engine 29.9 and Docker Compose 5.7 on Docke
 
 | | |
 | :--- | :--- |
-| **Image** | `ghcr.io/jpbaking/rusty-conduit` |
+| **Image** | `ghcr.io/rusty-conduit/rusty-conduit` |
 | **Tags** | `X.Y.Z`, `X.Y`, `X`, and `latest` (the newest stable release). A pre-release gets only its full version tag. |
 | **Platforms** | `linux/amd64`, `linux/arm64` |
 | **Base** | Ubuntu 26.04 LTS with `ca-certificates` |
@@ -35,7 +35,7 @@ docker build -t rusty-conduit .
 docker run -d --name rusty-conduit --restart unless-stopped \
   -p 127.0.0.1:3128:3128 \
   -p 127.0.0.1:1080:1080 \
-  ghcr.io/jpbaking/rusty-conduit:2
+  ghcr.io/rusty-conduit/rusty-conduit:2
 ```
 
 - **Publish on `127.0.0.1`.** Inside the container the proxy listens on `0.0.0.0`, so the `SECURITY NOTICE` at startup is expected. What decides who can reach it is the host side of `-p`: `-p 3128:3128` without an address exposes the proxy to your network, and there is **no proxy authentication**.
@@ -50,7 +50,7 @@ Serve HTTP, HTTPS, and SOCKS on one port:
 ```sh
 docker run -d --name rusty-conduit \
   -p 127.0.0.1:8888:8888 \
-  ghcr.io/jpbaking/rusty-conduit:2 --http-port 8888 --socks-port 8888
+  ghcr.io/rusty-conduit/rusty-conduit:2 --http-port 8888 --socks-port 8888
 ```
 
 
@@ -74,14 +74,14 @@ Mount a **directory** read-only and point `--config` at the file inside it:
 docker run -d --name rusty-conduit \
   -p 127.0.0.1:3128:3128 -p 127.0.0.1:1080:1080 \
   -v "$PWD/conf:/etc/rusty-conduit:ro" \
-  ghcr.io/jpbaking/rusty-conduit:2 --config /etc/rusty-conduit/rusty-conduit.toml
+  ghcr.io/rusty-conduit/rusty-conduit:2 --config /etc/rusty-conduit/rusty-conduit.toml
 ```
 
 Check it before starting:
 
 ```sh
 docker run --rm -v "$PWD/conf:/etc/rusty-conduit:ro" \
-  ghcr.io/jpbaking/rusty-conduit:2 validate --config /etc/rusty-conduit/rusty-conduit.toml
+  ghcr.io/rusty-conduit/rusty-conduit:2 validate --config /etc/rusty-conduit/rusty-conduit.toml
 # config OK: /etc/rusty-conduit/rusty-conduit.toml
 ```
 
@@ -105,7 +105,7 @@ docker logs rusty-conduit 2>/dev/null   # access and SOCKS records only
 docker run -d --name rusty-conduit \
   -p 127.0.0.1:3128:3128 -p 127.0.0.1:1080:1080 \
   -v rusty-conduit-logs:/var/log/rusty-conduit \
-  ghcr.io/jpbaking/rusty-conduit:2 \
+  ghcr.io/rusty-conduit/rusty-conduit:2 \
   --http-access-log /var/log/rusty-conduit/access.log \
   --socks-log /var/log/rusty-conduit/socks.log
 
@@ -125,7 +125,7 @@ MITM needs a CA you create yourself; see the [MITM CA Guide](MITM-CA-GUIDE.md). 
 docker run -d --name rusty-conduit \
   -p 127.0.0.1:3128:3128 -p 127.0.0.1:1080:1080 \
   -v "$PWD/ca:/etc/rusty-conduit/ca:ro" \
-  ghcr.io/jpbaking/rusty-conduit:2 \
+  ghcr.io/rusty-conduit/rusty-conduit:2 \
   --mitm-ca-cert /etc/rusty-conduit/ca/ca.pem \
   --mitm-ca-key /etc/rusty-conduit/ca/ca.key
 ```
@@ -158,7 +158,7 @@ docker run -d --name rusty-conduit \
   -p 127.0.0.1:3128:3128 -p 127.0.0.1:1080:1080 \
   --health-cmd 'bash -c "exec 3<>/dev/tcp/127.0.0.1/3128"' \
   --health-interval 30s --health-timeout 3s --health-retries 3 \
-  ghcr.io/jpbaking/rusty-conduit:2
+  ghcr.io/rusty-conduit/rusty-conduit:2
 ```
 
 The check passes while the HTTP listener accepts connections. If you disable the HTTP port, check the SOCKS port instead.
@@ -173,7 +173,7 @@ The proxy writes nothing except the log files you configure, and needs no Linux 
 docker run -d --name rusty-conduit \
   -p 127.0.0.1:3128:3128 -p 127.0.0.1:1080:1080 \
   --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-  ghcr.io/jpbaking/rusty-conduit:2
+  ghcr.io/rusty-conduit/rusty-conduit:2
 ```
 
 Keep the published ports on `127.0.0.1`, or behind a firewall, until proxy authentication exists.
@@ -195,7 +195,7 @@ docker compose down
 ```yaml
 services:
   rusty-conduit:
-    image: ghcr.io/jpbaking/rusty-conduit:2
+    image: ghcr.io/rusty-conduit/rusty-conduit:2
     restart: unless-stopped
     ports:
       - "127.0.0.1:3128:3128"
@@ -233,7 +233,7 @@ socks_log = "/var/log/rusty-conduit/socks.log"
 ```yaml
 services:
   rusty-conduit:
-    image: ghcr.io/jpbaking/rusty-conduit:2
+    image: ghcr.io/rusty-conduit/rusty-conduit:2
     restart: unless-stopped
     command: ["--config", "/etc/rusty-conduit/rusty-conduit.toml"]
     ports:
@@ -279,7 +279,7 @@ Services on the same Compose network reach the proxy by its service name. This p
 ```yaml
 services:
   proxy:
-    image: ghcr.io/jpbaking/rusty-conduit:2
+    image: ghcr.io/rusty-conduit/rusty-conduit:2
     restart: unless-stopped
 
   app:

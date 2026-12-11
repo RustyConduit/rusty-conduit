@@ -12,7 +12,7 @@ This guide gets you up and running with `rusty-conduit` for everyday local and h
 
 ### Option A: Download a prebuilt binary (recommended)
 
-Grab the archive for your OS and CPU architecture from the [GitHub Releases](https://github.com/jpbaking/rusty-conduit/releases) page:
+Grab the archive for your OS and CPU architecture from the [GitHub Releases](https://github.com/rusty-conduit/rusty-conduit/releases) page:
 
 - **Linux:** `rusty-conduit-<version>-linux-amd64.tar.gz` or `linux-arm64.tar.gz` (glibc 2.35 or newer, such as Debian 12 or Ubuntu 22.04 and later)
 - **macOS:** `rusty-conduit-<version>-macos-arm64.tar.gz` (Apple Silicon) or `macos-amd64.tar.gz` (Intel)
@@ -29,7 +29,7 @@ Multi-arch images (`linux/amd64` and `linux/arm64`, based on Ubuntu 26.04 LTS) a
 docker run --rm \
   -p 127.0.0.1:3128:3128 \
   -p 127.0.0.1:1080:1080 \
-  ghcr.io/jpbaking/rusty-conduit:latest
+  ghcr.io/rusty-conduit/rusty-conduit:latest
 ```
 
 Inside the container, `RUSTY_CONDUIT_BIND` defaults to `0.0.0.0` and the process runs as a non-root user (`rusty-conduit`, UID `10001`). Any CLI flags or `RUSTY_CONDUIT_*` environment variables work as usual:
@@ -37,7 +37,7 @@ Inside the container, `RUSTY_CONDUIT_BIND` defaults to `0.0.0.0` and the process
 ```sh
 docker run --rm \
   -p 127.0.0.1:8888:8888 \
-  ghcr.io/jpbaking/rusty-conduit:latest \
+  ghcr.io/rusty-conduit/rusty-conduit:latest \
   --http-port 8888 --socks-port 8888 --log-level DEBUG
 ```
 
@@ -48,7 +48,7 @@ The **[Docker Guide](DOCKER-GUIDE.md)** covers config files, logs, MITM, resourc
 Requires a stable Rust toolchain (<https://rustup.rs>):
 
 ```sh
-git clone https://github.com/jpbaking/rusty-conduit.git
+git clone https://github.com/rusty-conduit/rusty-conduit.git
 cd rusty-conduit
 cargo install --path .
 ```

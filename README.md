@@ -2,7 +2,7 @@
 
 **A fast, lightweight, zero-caching HTTP/HTTPS and SOCKS4/4a/5 proxy server in a single Rust binary — with optional pure-Rust HTTPS MITM inspection.**
 
-[![Release](https://img.shields.io/github/v/release/jpbaking/rusty-conduit)](https://github.com/jpbaking/rusty-conduit/releases)
+[![Release](https://img.shields.io/github/v/release/rusty-conduit/rusty-conduit)](https://github.com/rusty-conduit/rusty-conduit/releases)
 [![License](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](LICENSE)
 
 > [!IMPORTANT]
@@ -29,11 +29,11 @@
 
 ### 1. Download or install
 
-Download a prebuilt package for Linux, macOS, or Windows (`amd64` / `arm64`) from **[Releases](https://github.com/jpbaking/rusty-conduit/releases)**, run with Docker, or build from source with Rust:
+Download a prebuilt package for Linux, macOS, or Windows (`amd64` / `arm64`) from **[Releases](https://github.com/rusty-conduit/rusty-conduit/releases)**, run with Docker, or build from source with Rust:
 
 ```sh
 # Docker (multi-arch: linux/amd64, linux/arm64); see the Docker Guide for Compose
-docker run --rm -p 127.0.0.1:3128:3128 -p 127.0.0.1:1080:1080 ghcr.io/jpbaking/rusty-conduit:2
+docker run --rm -p 127.0.0.1:3128:3128 -p 127.0.0.1:1080:1080 ghcr.io/rusty-conduit/rusty-conduit:2
 
 # Or build from source
 cargo install --path .
