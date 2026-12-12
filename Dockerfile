@@ -33,7 +33,7 @@ RUN apt-get update \
 
 LABEL org.opencontainers.image.title="rusty-conduit" \
       org.opencontainers.image.description="Lightweight HTTP/HTTPS and SOCKS4/4a/5 proxy server with optional HTTPS MITM inspection" \
-      org.opencontainers.image.source="https://github.com/rusty-conduit/rusty-conduit" \
+      org.opencontainers.image.source="https://github.com/RustyConduit/rusty-conduit" \
       org.opencontainers.image.licenses="BSD-3-Clause"
 
 ENV RUSTY_CONDUIT_BIND=0.0.0.0
