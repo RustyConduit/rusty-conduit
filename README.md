@@ -2,8 +2,9 @@
 
 **A fast, lightweight, zero-caching HTTP/HTTPS and SOCKS4/4a/5 proxy server in a single Rust binary — with optional pure-Rust HTTPS MITM inspection.**
 
-[![Release](https://img.shields.io/github/v/release/rusty-conduit/rusty-conduit)](https://github.com/RustyConduit/rusty-conduit/releases)
+[![Release](https://img.shields.io/github/v/release/RustyConduit/rusty-conduit)](https://github.com/RustyConduit/rusty-conduit/releases)
 [![License](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](LICENSE)
+[![Website](https://img.shields.io/badge/website-rustyconduit.lazyway.io-2563eb)](https://rustyconduit.lazyway.io/)
 
 > [!IMPORTANT]
 > **For development, testing, labs, and homelabs.** These tools are well tested and built
