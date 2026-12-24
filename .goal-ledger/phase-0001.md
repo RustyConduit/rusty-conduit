@@ -1,6 +1,6 @@
 # phase-0001 — Move to engine v0.8.1 and current dependencies
 
-- Status: todo
+- Status: ongoing
 - Owner: executor
 - Depends on: none
 - Goal: Every dependency is at its newest stable version on engine v0.8.1.
