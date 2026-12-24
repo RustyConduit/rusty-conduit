@@ -61,10 +61,19 @@ async fn wait_lines(access: &AccessLogger, path: &Path, n: usize) -> Vec<String>
     );
 }
 
-/// An OS-assigned port that is free right now (for configs that need a concrete port).
+/// A port that is free right now (for configs that need a concrete port).
+/// Counts up through a range that no system assigns ports from by itself, so a test running at
+/// the same time can't be handed this port. Each test process starts somewhere else in it.
 async fn free_port() -> u16 {
-    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    l.local_addr().unwrap().port()
+    use std::sync::atomic::{AtomicU16, Ordering};
+    static NEXT: AtomicU16 = AtomicU16::new(0);
+    let start = (std::process::id() % 1000) as u16 * 12;
+    loop {
+        let port = 20_000 + (start + NEXT.fetch_add(1, Ordering::Relaxed)) % 12_000;
+        if TcpListener::bind(("127.0.0.1", port)).await.is_ok() {
+            return port;
+        }
+    }
 }
 
 /// Build a server for `cfg` (ports taken from the config, as `rusty-conduit` does).
