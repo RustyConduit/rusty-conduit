@@ -87,6 +87,21 @@ docker run --rm -v "$PWD/conf:/etc/rusty-conduit:ro" \
 
 `validate` also checks the files the config names, from inside the container, so run it with the same mounts as the proxy. To check only the settings, for example before the CA is mounted, add `--settings-only`. Environment variables override the file as usual, for example `-e RUSTY_CONDUIT_LOG_LEVEL=DEBUG`. See the [Advanced User Guide](USER-GUIDE-ADVANCED.md) for every key.
 
+### Blocklists
+
+Mount the **directory** that holds your [blocklist files](USER-GUIDE-ADVANCED.md#blocklist-files) read-only:
+
+```sh
+docker run -d --name rusty-conduit \
+  -p 127.0.0.1:3128:3128 -p 127.0.0.1:1080:1080 \
+  -v "$PWD/lists:/etc/rusty-conduit/lists:ro" \
+  ghcr.io/rustyconduit/rusty-conduit:2 --block-list /etc/rusty-conduit/lists/pro.txt
+```
+
+Do not mount a single list file. An update usually replaces the file by renaming a new one over it, and a single-file mount stays tied to the old file, so the proxy never sees the update. If you already mount a configuration directory at `/etc/rusty-conduit`, put the lists in its `lists` subfolder instead of adding a second mount.
+
+The proxy never downloads lists itself; the [blocklist guide](https://github.com/RustyConduit/rusty-conduit-series/blob/main/docs/BLOCKLISTS.md) shows how to update them on a schedule.
+
 ---
 
 ## 4. Logs

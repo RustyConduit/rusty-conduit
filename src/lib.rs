@@ -24,6 +24,10 @@ use http::{ErrorPageTemplate, HttpProxy};
 use logging::{AccessLogConfig, AccessLogger, LogLevel, Logger};
 use mitm::MitmState;
 use routing::{RoutingSetupError, RoutingState, SharedRouting};
+use rusty_conduit_engine::blocklist::{BlocklistError, BlocklistPolicy};
+use rusty_conduit_engine::cli_support::blocklists::{
+    check_files, BlocklistFiles, REFRESH_INTERVAL,
+};
 use rusty_conduit_engine::upstream::DialerOptions;
 use server::{ProtocolHandlers, Server};
 use socks::SocksProxy;
@@ -81,7 +85,20 @@ pub async fn run(cfg: Config, logger: Logger) -> ExitCode {
         }
     };
 
-    let routing = match routing_state(&cfg) {
+    // Held until this function returns: the refresh task stops when the last `Arc` is gone.
+    let block_lists = match load_block_lists(&cfg, &logger) {
+        Ok(files) => files,
+        Err(e) => {
+            logger.fatal(format!("config invalid: {e}"));
+            let _ = access.shutdown().await;
+            logger.flush();
+            return ExitCode::from(EXIT_FATAL);
+        }
+    };
+    if let Some(files) = &block_lists {
+        files.spawn_refresh(REFRESH_INTERVAL, logger.clone());
+    }
+    let routing = match routing_state(&cfg, block_lists.as_deref()) {
         Ok(r) => r,
         Err(e) => {
             logger.fatal(format!("config invalid: {e}"));
@@ -160,33 +177,58 @@ pub async fn run(cfg: Config, logger: Logger) -> ExitCode {
     code
 }
 
+/// Read the `--block-list` files, or return `None` when there are none.
+///
+/// A missing or bad file is logged, not returned. This does not start the refresh task; see
+/// [`BlocklistFiles::spawn_refresh`].
+pub fn load_block_lists(
+    cfg: &Config,
+    logger: &Logger,
+) -> Result<Option<Arc<BlocklistFiles>>, BlocklistError> {
+    if cfg.block_lists.is_empty() {
+        return Ok(None);
+    }
+    BlocklistFiles::load(&cfg.block_lists, logger).map(Some)
+}
+
 /// Compile the engine routing state for `cfg`: a fixed `direct` default with no rules and
 /// upstream TCP keepalive. The destination filter is handed to the direct dialer, which
-/// checks the domain and every resolved IP at dial time (v1.2.0 semantics).
-pub fn routing_state(cfg: &Config) -> Result<SharedRouting, RoutingSetupError> {
+/// checks the domain and every resolved IP at dial time (v1.2.0 semantics). The router itself
+/// refuses names on `block_lists` before any DNS lookup, except those matching `allow`.
+pub fn routing_state(
+    cfg: &Config,
+    block_lists: Option<&BlocklistFiles>,
+) -> Result<SharedRouting, RoutingSetupError> {
     let mut dialer = DialerOptions::default();
     dialer.filter = cfg.host_filter().map(Arc::new);
-    RoutingState::from_input(&cfg.routing_input(), dialer).map(RoutingState::shared)
+    let mut input = cfg.routing_input();
+    input.blocklists = block_lists.map(|files| {
+        BlocklistPolicy::all(Arc::clone(files.lists())).with_exceptions(cfg.allow.clone())
+    });
+    RoutingState::from_input(&input, dialer).map(RoutingState::shared)
 }
 
 /// Build the HTTP and SOCKS engines, enabling destination filtering when `--allow`/`--block`
 /// is configured, HTTPS interception when `mitm` is present, and the SOCKS web guard when
 /// additionally `--socks-block-web` is set, and the `--error-page` template (or the built-in
-/// page) for proxy-generated HTTP errors.
+/// page) for proxy-generated HTTP errors. The `--block-list` files are read once and not
+/// followed; [`run`] also re-reads them when they change.
 ///
 /// # Panics
 ///
-/// If the direct-only routing state fails to compile, which a validated [`Config`] cannot
-/// cause (it declares no profiles and no rules), or if the `--error-page` file cannot be
-/// read; [`run`] reports such errors via [`routing_state`] and
-/// [`Config::error_page_template`] instead.
+/// If there are more `--block-list` files than the engine accepts or the direct-only routing
+/// state fails to compile, which a validated [`Config`] cannot cause (it declares no profiles
+/// and no rules), or if the `--error-page` file cannot be read; [`run`] reports such errors via
+/// [`load_block_lists`], [`routing_state`], and [`Config::error_page_template`] instead.
 pub fn build_engines(
     cfg: &Config,
     mitm: Option<&MitmState>,
     access: &AccessLogger,
     logger: &Logger,
 ) -> (HttpProxy, SocksProxy) {
-    let routing = routing_state(cfg).expect("direct-only routing state always compiles");
+    let block_lists = load_block_lists(cfg, logger).unwrap_or_else(|e| panic!("{e}"));
+    let routing = routing_state(cfg, block_lists.as_deref())
+        .expect("direct-only routing state always compiles");
     let error_page = cfg.error_page_template().unwrap_or_else(|e| panic!("{e}"));
     build_engines_with(routing, cfg, mitm, error_page, access, logger)
 }
@@ -236,7 +278,8 @@ pub fn build_engines_with(
     )
 }
 
-/// The offline checks startup would fail on (see [`preflight`]), in startup order.
+/// The offline checks startup would fail on (see [`preflight`]), in startup order, plus the
+/// `--block-list` files, which startup only logs.
 pub fn preflight_checks(cfg: &Config) -> Result<(), String> {
     if let Some(path) = &cfg.http_access_log {
         preflight::check_log_path("--http-access-log", path)?;
@@ -244,7 +287,11 @@ pub fn preflight_checks(cfg: &Config) -> Result<(), String> {
     if let Some(path) = &cfg.socks_log {
         preflight::check_log_path("--socks-log", path)?;
     }
-    routing_state(cfg).map_err(|e| e.to_string())?;
+    let problems = check_files(&cfg.block_lists);
+    if !problems.is_empty() {
+        return Err(problems.join("; "));
+    }
+    routing_state(cfg, None).map_err(|e| e.to_string())?;
     preflight::check_mitm(&cfg.mitm_options())?;
     cfg.error_page_template().map(|_| ())
 }
@@ -406,7 +453,7 @@ mod tests {
 
     async fn engine_server(plan: ListenPlan) -> (Server, Buf) {
         let (access, log) = capture_access().await;
-        let routing = routing_state(&Config::default()).unwrap();
+        let routing = routing_state(&Config::default(), None).unwrap();
         let handlers: Arc<dyn ProtocolHandlers> = Arc::new(EngineHandlers::new(
             HttpProxy::new(Arc::clone(&routing), access.clone(), quiet_logger()),
             SocksProxy::new(routing, access, quiet_logger()),

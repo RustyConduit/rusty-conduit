@@ -30,8 +30,9 @@ Settings are merged in strict order (higher overrides lower):
 | `--tcp-keepalive <DURATION>` | `RUSTY_CONDUIT_TCP_KEEPALIVE` | `tcp_keepalive` | `60s` | Idle time before TCP keepalive probes start on client and upstream sockets (`0` disables; `1s`–`32767s`) |
 | `--tcp-keepalive-interval <DURATION>` | `RUSTY_CONDUIT_TCP_KEEPALIVE_INTERVAL` | `tcp_keepalive_interval` | `10s` | Time between unanswered keepalive probes (`1s`–`32767s`) |
 | `--tcp-keepalive-retries <N>` | `RUSTY_CONDUIT_TCP_KEEPALIVE_RETRIES` | `tcp_keepalive_retries` | `5` | Unanswered probes before the OS closes the connection (`1`–`127`) |
-| `--allow <RULE>` | `RUSTY_CONDUIT_ALLOW` | `allow` | *(none)* | Destination allowlist (IP, CIDR, FQDN, or `*.domain`); when combined with `--block`, serves as exceptions to the blocklist |
+| `--allow <RULE>` | `RUSTY_CONDUIT_ALLOW` | `allow` | *(none)* | Destination allowlist (IP, CIDR, FQDN, or `*.domain`); when combined with `--block`, serves as exceptions to the blocklist; with `--block-list`, its rules are only exceptions, never an allowlist ([Blocklist files](#blocklist-files)) |
 | `--block <RULE>` | `RUSTY_CONDUIT_BLOCK` | `block` | *(none)* | Destination blocklist (IP, CIDR, FQDN, or `*.domain`); combine with `--allow` to carve out exceptions |
+| `--block-list <PATH>` | `RUSTY_CONDUIT_BLOCK_LIST` | `block_lists` | *(none)* | Blocklist file (domain list, hosts file, or AdGuard DNS filter), re-read when it changes ([Blocklist files](#blocklist-files)); repeatable or comma-separated; CLI/env replaces the TOML list |
 | `--mitm-ca-cert <PATH>` | `RUSTY_CONDUIT_MITM_CA_CERT` | `mitm.ca_cert` | *(none)* | PEM CA certificate (enables MITM with `--mitm-ca-key`) |
 | `--mitm-ca-key <PATH>` | `RUSTY_CONDUIT_MITM_CA_KEY` | `mitm.ca_key` | *(none)* | PEM CA private key (PKCS#8, PKCS#1 RSA, SEC1 EC, or encrypted PKCS#8) |
 | `--mitm-ca-p12 <PATH>` | `RUSTY_CONDUIT_MITM_CA_P12` | `mitm.ca_p12` | *(none)* | PKCS#12 (`.p12`/`.pfx`) CA bundle (enables MITM) |
@@ -49,6 +50,17 @@ Settings are merged in strict order (higher overrides lower):
 | `--http-access-log <PATH>` | `RUSTY_CONDUIT_HTTP_ACCESS_LOG` | `logging.http_access_log` | *(none)* | File path for HTTP/HTTPS access log (append mode) |
 | `--socks-log <PATH>` | `RUSTY_CONDUIT_SOCKS_LOG` | `logging.socks_log` | *(none)* | File path for SOCKS connection log (append mode) |
 
+### Blocklist files
+
+`--block-list` blocks the host names on lists you have downloaded, such as ad, tracker, and malware lists. `rusty-conduit` only reads the files; it never downloads a list itself. The [blocklist guide](https://github.com/RustyConduit/rusty-conduit-series/blob/main/docs/BLOCKLISTS.md) covers choosing lists and updating them on a schedule.
+
+- **Formats:** plain domain lists, hosts files, and AdGuard DNS filter lists. A name in a plain domain list or an AdGuard rule also blocks its subdomains; a hosts file blocks only the exact names it lists.
+- **Files:** at most 32. A path in `block_lists` is used exactly as written, so a relative path starts at the working directory.
+- **Refresh:** the files are checked for changes every 60 seconds, with no restart needed. A missing or broken file is logged and never stops the proxy: its list keeps the last good entries, or blocks nothing if it never loaded.
+- **Order:** the lists are checked first, before any DNS lookup. A blocked request gets `403` over HTTP or a rejection over SOCKS. Your own `--block` / `--allow` filter then applies to everything else, including resolved IPs.
+
+> **Warning:** Without `--block`, `--allow` is normally an allowlist. Together with a blocklist file, its rules are **only exceptions, and every other destination is allowed**. Only host-name rules (`example.com`, `*.example.com`) work as exceptions to a list; IP and CIDR rules do not.
+
 ### Example TOML File
 
 ```toml
@@ -63,6 +75,8 @@ tcp_keepalive_retries = 5
 # Optional destination filter — combine `block` with `allow` to carve out exceptions:
 # block = ["127.0.0.0/8", "::1", "10.0.0.0/8", "*.internal"]
 # allow = ["example.com", "*.example.org", "203.0.113.0/24"]
+# Optional blocklist files, re-read when they change; `allow` then holds only exceptions:
+# block_lists = ["/etc/rusty-conduit/lists/pro.txt"]
 socks_block_web = true
 # Optional custom HTML template for proxy-generated error pages (default: built-in page):
 # error_page = "/etc/rusty-conduit/error.html"
@@ -108,6 +122,7 @@ rusty-conduit --config /etc/rusty-conduit/rusty-conduit.toml --http-port 8080
 - `--mitm-cert-ttl` shorter than `10s`.
 - An invalid `--mitm-insecure-host` / `mitm.insecure_hosts` rule.
 - An invalid `--mitm-bypass-host` / `mitm.bypass_hosts` rule.
+- More than 32 `--block-list` / `block_lists` files.
 - `--tcp-keepalive` not `0` and outside `1s`–`32767s`; or, while keepalive is enabled, `--tcp-keepalive-interval` outside `1s`–`32767s` or `--tcp-keepalive-retries` outside `1`–`127`.
 - Unreadable, expired, not-yet-valid, or mismatched CA cert/key, wrong PKCS#12 passphrase, or legacy `Proc-Type: 4,ENCRYPTED` PEM key.
 - Port bind failure or unopenable log file path.
@@ -116,6 +131,7 @@ rusty-conduit --config /etc/rusty-conduit/rusty-conduit.toml --http-port 8080
 **`INFO` startup notices:**
 - Binding to a non-loopback IP (reminds that there is no proxy authentication).
 - Passing `--mitm-ca-passphrase` as a CLI argument (recommends env var or passphrase file).
+- Using `--allow` with `--block-list` but without `--block` (reminds that the rules are exceptions, not an allowlist).
 
 **`WARN:` startup lines (logged at `INFO`, only while MITM is enabled):**
 - `--mitm-insecure` / `mitm.insecure`: upstream HTTPS certificates are not verified for any destination.
@@ -133,7 +149,8 @@ rusty-conduit --socks-port 0 validate --config proxy.toml
 - On success, it prints `config OK: <path|none>` (followed by any startup `NOTICE:` lines) to `stdout` and exits `0`.
 - On failure, it prints `config invalid: <error>` to `stderr` and exits `1`.
 - It also checks the files the configuration names, as startup would: it loads the MITM CA (files, passphrase, validity, and that the key matches the certificate), checks that each log file can be opened, without creating it, and reads the `--error-page` template. It prints the open-file `NOTICE` startup would log, too.
-- `--settings-only` skips those file checks, for checking a config away from the host it runs on, for example in CI where the CA exists only on the server: `rusty-conduit validate --settings-only --config proxy.toml`.
+- It also fails on a `--block-list` file that is missing, unreadable, or has no usable entries, although startup only logs that.
+- `--settings-only` skips all these file checks, for checking a config away from the host it runs on, for example in CI where the CA exists only on the server: `rusty-conduit validate --settings-only --config proxy.toml`.
 
 **Exit codes:** `0` for a clean exit, `1` for a fatal startup or runtime error, and `2` for a command-line usage error.
 

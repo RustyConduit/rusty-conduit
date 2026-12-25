@@ -170,6 +170,29 @@ rusty-conduit --block 127.0.0.0/8,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
 rusty-conduit --allow example.com,*.example.org
 ```
 
+`--allow` on its own is an allowlist. Together with a blocklist file (next section), its rules are only exceptions and every other destination is allowed.
+
+### Block ads, trackers and malware with blocklists
+
+Download a list, then name the file with `--block-list`:
+
+```sh
+mkdir -p lists && curl -fsSL -o lists/pro.txt https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/pro-onlydomains.txt
+rusty-conduit --block-list lists/pro.txt
+```
+
+Requests to a listed host now get `403` (or a SOCKS rejection). `rusty-conduit` never downloads lists itself, but it picks up a changed file within about a minute, without a restart.
+
+If a list blocks something you need, add an exception by host name, such as `--allow example.com,*.example.com` (IP and CIDR rules do not work as exceptions to a list).
+
+What this does not cover:
+
+- **Apps that do not use the proxy.** Only traffic sent through it is filtered.
+- **Clients that look up names themselves** and send only an IP address. With SOCKS, use `socks5h://` so the proxy sees the name.
+- **Ads from a site's own domain.** Whole hosts are blocked, not parts of a page.
+
+For choosing lists and keeping them up to date, see the [blocklist guide](https://github.com/RustyConduit/rusty-conduit-series/blob/main/docs/BLOCKLISTS.md); for formats and all details, see [Blocklist files](USER-GUIDE-ADVANCED.md#blocklist-files).
+
 ### Listen on your LAN
 
 ```sh

@@ -48,6 +48,10 @@ On Linux, the prebuilt binaries and the container image use glibc's `malloc`, wh
 
 On Linux, the binary caps glibc at two arenas itself when `MALLOC_ARENA_MAX` is not set, so the prebuilt binaries and the container image (which also sets `MALLOC_ARENA_MAX=2`) get the low figures on any CPU count. Set `MALLOC_ARENA_MAX` to another value to override it. In the same setup, 64 parallel bulk transfers ran at 2.2–2.7 GB/s with or without it, within run-to-run noise. Fewer worker threads also lower the idle figure: the runtime starts one per CPU it may use, so a Docker `--cpus` limit or `TOKIO_WORKER_THREADS=<n>` reduces them. On macOS, the idle process measured ~8 MB with 18 CPUs.
 
+### Blocklist files
+
+Blocklist files (`--block-list`) are held in one compact table, separate from the figures above. Ten HaGeZi lists plus the Steven Black and AdGuard lists, 2,055,437 different names in total, take 24.7 MB, and a lookup takes about 0.1 microseconds. Both were measured in the engine's benchmark (`examples/blocklist_bench.rs`), not in a running proxy.
+
 ---
 
 ## 3. File Descriptors (`ulimit -n`)

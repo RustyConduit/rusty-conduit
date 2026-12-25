@@ -23,6 +23,10 @@ impl TempFile {
     fn path(&self) -> &str {
         self.0.to_str().unwrap()
     }
+
+    fn name(&self) -> &str {
+        self.0.file_name().unwrap().to_str().unwrap()
+    }
 }
 
 impl Drop for TempFile {
@@ -105,5 +109,38 @@ fn validate_checks_log_paths_unless_settings_only() {
         "{err}"
     );
     let (code, _, err) = run(&["--http-access-log", log, "validate", "--settings-only"]);
+    assert_eq!(code, Some(0), "{err}");
+}
+
+#[test]
+fn validate_checks_block_lists_unless_settings_only() {
+    let good = TempFile::new("good-list", "ads.example.com\n");
+    let empty = TempFile::new("empty-list", "# nothing\n");
+    let missing = "/nonexistent-rusty-conduit-dir/list.txt";
+
+    let (code, out, err) = run(&["--block-list", good.path(), "validate"]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.starts_with("config OK: none"), "{out}");
+
+    let lists = [missing, good.path(), empty.path()].join(",");
+    let (code, _, err) = run(&["--block-list", &lists, "validate"]);
+    assert_eq!(code, Some(1));
+    assert!(
+        err.starts_with(&format!(
+            "config invalid: blocklist list.txt: cannot read {missing}: "
+        )),
+        "{err}"
+    );
+    assert!(
+        err.contains(&format!("; blocklist {}", empty.name())),
+        "{err}"
+    );
+    assert!(
+        err.contains(&format!("{} has no usable entries", empty.path())),
+        "{err}"
+    );
+    assert!(!err.contains(good.path()), "{err}");
+
+    let (code, _, err) = run(&["--block-list", missing, "validate", "--settings-only"]);
     assert_eq!(code, Some(0), "{err}");
 }

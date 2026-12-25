@@ -19,12 +19,15 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-use rusty_conduit::build_engines;
 use rusty_conduit::config::Config;
 use rusty_conduit::filter::FilterRule;
+use rusty_conduit::http::HttpProxy;
 use rusty_conduit::logging::{AccessLogConfig, AccessLogger, LogFormat, LogLevel, Logger};
 use rusty_conduit::server::{ListenPlan, ProtocolHandlers, Server, ShutdownReport};
-use rusty_conduit::EngineHandlers;
+use rusty_conduit::socks::SocksProxy;
+use rusty_conduit::{
+    build_engines, build_engines_with, load_block_lists, routing_state, EngineHandlers,
+};
 
 const LOOPBACK: [u8; 4] = [127, 0, 0, 1];
 
@@ -68,6 +71,17 @@ struct Proxy {
 
 impl Proxy {
     async fn start(name: &str, configure: impl FnOnce(&mut Config)) -> Self {
+        Self::start_with(name, configure, |cfg, access, logger| {
+            build_engines(cfg, None, access, logger)
+        })
+        .await
+    }
+
+    async fn start_with(
+        name: &str,
+        configure: impl FnOnce(&mut Config),
+        build: impl FnOnce(&Config, &AccessLogger, &Logger) -> (HttpProxy, SocksProxy),
+    ) -> Self {
         let dir = temp_dir(name);
         let http_log = dir.join("http.log");
         let socks_log = dir.join("socks.log");
@@ -92,7 +106,7 @@ impl Proxy {
         )
         .await
         .unwrap();
-        let (http, socks) = build_engines(&cfg, None, &access, &logger);
+        let (http, socks) = build(&cfg, &access, &logger);
         let handlers: Arc<dyn ProtocolHandlers> = Arc::new(EngineHandlers::new(http, socks));
         let server = Server::bind(
             ListenPlan::Multiplexed("127.0.0.1:0".parse().unwrap()),
@@ -373,4 +387,88 @@ async fn domain_only_allowlist_rejects_unlisted_domains_and_ips() {
     assert_eq!(rep, 0x02);
 
     proxy.stop().await;
+}
+
+#[tokio::test]
+async fn block_list_file_blocks_names_and_allow_only_adds_exceptions() {
+    let origin = spawn_http_origin().await;
+    let echo = spawn_echo().await;
+    let dir = temp_dir("list-file");
+    let list = dir.join("list.txt");
+    std::fs::write(&list, "# a domain list\nlisted.invalid\n").unwrap();
+    let proxy = Proxy::start("block-list", |cfg| {
+        cfg.block_lists = vec![list];
+        cfg.allow = rules(&["ok.listed.invalid"]);
+    })
+    .await;
+
+    // A listed name and its subdomains are refused on every protocol.
+    for host in ["listed.invalid", "sub.listed.invalid"] {
+        assert_eq!(http_get_status(proxy.addr, host).await, 403, "{host}");
+        let target = format!("{host}:443");
+        assert_eq!(
+            http_connect_status(proxy.addr, &target).await,
+            403,
+            "{host}"
+        );
+        let (_, rep) = socks5_connect_domain(proxy.addr, host, 443).await;
+        assert_eq!(rep, 0x02, "{host}");
+    }
+
+    // The exception passes the filter; it then fails only because the name does not resolve.
+    let host = "ok.listed.invalid";
+    assert_ne!(http_get_status(proxy.addr, host).await, 403);
+    assert_ne!(
+        http_connect_status(proxy.addr, &format!("{host}:443")).await,
+        403
+    );
+    let (_, rep) = socks5_connect_domain(proxy.addr, host, 443).await;
+    assert_ne!(rep, 0x02);
+
+    // Neither listed nor in `allow`: reached, so `allow` is not an allowlist.
+    let target = origin.addr.to_string();
+    assert_eq!(http_get_status(proxy.addr, &target).await, 200);
+    assert_eq!(origin.hits.load(Ordering::SeqCst), 1);
+    assert_eq!(http_connect_status(proxy.addr, &target).await, 200);
+    let (_, rep) = socks5_connect_ipv4(proxy.addr, LOOPBACK, echo.port()).await;
+    assert_eq!(rep, 0x00);
+
+    proxy.stop().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn replaced_block_list_file_applies_without_a_restart() {
+    let dir = temp_dir("list-refresh");
+    let list = dir.join("list.txt");
+    std::fs::write(&list, "first.invalid\n").unwrap();
+    let mut files = None;
+    let proxy = Proxy::start_with(
+        "block-list-refresh",
+        |cfg| cfg.block_lists = vec![list.clone()],
+        |cfg, access, logger| {
+            files = load_block_lists(cfg, logger).unwrap();
+            let routing = routing_state(cfg, files.as_deref()).unwrap();
+            let error_page = cfg.error_page_template().unwrap();
+            build_engines_with(routing, cfg, None, error_page, access, logger)
+        },
+    )
+    .await;
+    let files = files.expect("a list is configured");
+
+    assert_eq!(http_get_status(proxy.addr, "first.invalid").await, 403);
+    assert_ne!(http_get_status(proxy.addr, "second.invalid").await, 403);
+
+    // Replace the file the way a download script does.
+    let new = dir.join("list.txt.new");
+    std::fs::write(&new, "first.invalid\nsecond.invalid\n").unwrap();
+    std::fs::rename(&new, &list).unwrap();
+    assert!(files.refresh(&quiet_logger()));
+
+    assert_eq!(http_get_status(proxy.addr, "second.invalid").await, 403);
+    let (_, rep) = socks5_connect_domain(proxy.addr, "second.invalid", 443).await;
+    assert_eq!(rep, 0x02);
+
+    proxy.stop().await;
+    let _ = std::fs::remove_dir_all(&dir);
 }
