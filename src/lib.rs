@@ -24,9 +24,10 @@ use http::{ErrorPageTemplate, HttpProxy};
 use logging::{AccessLogConfig, AccessLogger, LogLevel, Logger};
 use mitm::MitmState;
 use routing::{RoutingSetupError, RoutingState, SharedRouting};
-use rusty_conduit_engine::blocklist::{BlocklistError, BlocklistPolicy};
+use rusty_conduit_engine::auth::InboundAuth;
+use rusty_conduit_engine::blocklist::BlocklistPolicy;
 use rusty_conduit_engine::cli_support::blocklists::{
-    check_files, BlocklistFiles, REFRESH_INTERVAL,
+    check_files, BlocklistFiles, BlocklistLoadError, REFRESH_INTERVAL,
 };
 use rusty_conduit_engine::upstream::DialerOptions;
 use server::{ProtocolHandlers, Server};
@@ -47,16 +48,28 @@ pub fn load_config(cli: CliInput) -> Result<Config, (config::ConfigError, LogLev
     Ok(cfg)
 }
 
-/// Emit the startup banner, configuration summary, `INFO` notices, and MITM upstream-TLS warnings.
+/// Emit the startup banner, configuration summary, `INFO` notices, and warnings about MITM
+/// upstream TLS and exposed secrets.
 pub fn log_startup(cfg: &Config, logger: &Logger) {
     logger.info(format!("rusty-conduit v{} starting", config::app_version()));
     logger.info(format!("config: {}", cfg.summary()));
     for notice in cfg.notices() {
         logger.info(notice);
     }
-    for warning in cfg.mitm_tls_warnings() {
+    for warning in warnings(cfg, true) {
         logger.info(warning);
     }
+}
+
+/// The `WARN:` lines of startup and `validate`. `look_at_files` adds those about the permissions
+/// of secret files.
+fn warnings(cfg: &Config, look_at_files: bool) -> Vec<String> {
+    let mut out = cfg.mitm_tls_warnings();
+    out.extend(cfg.inline_secret_warnings());
+    if look_at_files {
+        out.extend(cfg.secret_file_warnings());
+    }
+    out
 }
 
 /// Run with an already-validated configuration. Returns the process exit code.
@@ -107,6 +120,15 @@ pub async fn run(cfg: Config, logger: Logger) -> ExitCode {
             return ExitCode::from(EXIT_FATAL);
         }
     };
+    let auth = match cfg.auth.resolve() {
+        Ok(auth) => auth,
+        Err(e) => {
+            logger.fatal(format!("config invalid: {e}"));
+            let _ = access.shutdown().await;
+            logger.flush();
+            return ExitCode::from(EXIT_FATAL);
+        }
+    };
     let mitm = match cfg
         .resolved_mitm_options()
         .map_err(mitm::MitmError::from)
@@ -132,8 +154,15 @@ pub async fn run(cfg: Config, logger: Logger) -> ExitCode {
             return ExitCode::from(EXIT_FATAL);
         }
     };
-    let (http, socks) =
-        build_engines_with(routing, &cfg, mitm.as_ref(), error_page, &access, &logger);
+    let (http, socks) = build_engines_with(
+        Arc::clone(&routing),
+        &cfg,
+        auth,
+        mitm.as_ref(),
+        error_page,
+        &access,
+        &logger,
+    );
     let handlers: Arc<dyn ProtocolHandlers> = Arc::new(EngineHandlers::new(http, socks));
     let server = match Server::from_options(&cfg.server_options(), handlers, logger.clone()).await {
         Ok(s) => s,
@@ -144,6 +173,9 @@ pub async fn run(cfg: Config, logger: Logger) -> ExitCode {
             return ExitCode::from(EXIT_FATAL);
         }
     };
+    if let Some(guard) = routing.load().self_loop_guard() {
+        server.register_self_loop_guard(guard);
+    }
     // The leaf-certificate reaper runs only when MITM is enabled and stops on shutdown.
     let reaper = mitm.as_ref().map(|m| {
         m.cache
@@ -183,16 +215,22 @@ pub async fn run(cfg: Config, logger: Logger) -> ExitCode {
 
 /// Read the `--block-list` files, or return `None` when there are none.
 ///
-/// A missing or bad file is logged, not returned. This does not start the refresh task; see
+/// A missing or otherwise unusable file is an error, because its list would block nothing. With
+/// `allow_missing_block_list` it is only logged. This does not start the refresh task; see
 /// [`BlocklistFiles::spawn_refresh`].
 pub fn load_block_lists(
     cfg: &Config,
     logger: &Logger,
-) -> Result<Option<Arc<BlocklistFiles>>, BlocklistError> {
+) -> Result<Option<Arc<BlocklistFiles>>, BlocklistLoadError> {
     if cfg.block_lists.is_empty() {
         return Ok(None);
     }
-    BlocklistFiles::load(&cfg.block_lists, logger).map(Some)
+    let files = if cfg.allow_missing_block_list {
+        BlocklistFiles::load(&cfg.block_lists, logger)?
+    } else {
+        BlocklistFiles::load_strict(&cfg.block_lists, logger)?
+    };
+    Ok(Some(files))
 }
 
 /// Compile the engine routing state for `cfg`: a fixed `direct` default with no rules and
@@ -204,7 +242,7 @@ pub fn routing_state(
     block_lists: Option<&BlocklistFiles>,
 ) -> Result<SharedRouting, RoutingSetupError> {
     let mut dialer = DialerOptions::default();
-    dialer.filter = cfg.host_filter().map(Arc::new);
+    dialer.filter = host_filter(cfg, block_lists).map(Arc::new);
     let mut input = cfg.routing_input();
     input.blocklists = block_lists.map(|files| {
         BlocklistPolicy::all(Arc::clone(files.lists())).with_exceptions(cfg.allow.clone())
@@ -212,18 +250,26 @@ pub fn routing_state(
     RoutingState::from_input(&input, dialer).map(RoutingState::shared)
 }
 
-/// Build the HTTP and SOCKS engines, enabling destination filtering when `--allow`/`--block`
-/// is configured, HTTPS interception when `mitm` is present, and the SOCKS web guard when
-/// additionally `--socks-block-web` is set, and the `--error-page` template (or the built-in
-/// page) for proxy-generated HTTP errors. The `--block-list` files are read once and not
+/// The destination filter next to the loaded `block_lists`, if there are any.
+fn host_filter(cfg: &Config, block_lists: Option<&BlocklistFiles>) -> Option<filter::HostFilter> {
+    match block_lists {
+        Some(files) => cfg.host_filter_with(files),
+        None => cfg.host_filter(),
+    }
+}
+
+/// Build the HTTP and SOCKS engines, requiring the configured inbound credentials, enabling
+/// destination filtering when `--allow`/`--block`/`--block-private` is configured, HTTPS
+/// interception when `mitm` is present, and the SOCKS web guard when additionally
+/// `--socks-block-web` is set, and the `--error-page` template (or the built-in page) for
+/// proxy-generated HTTP errors. The `--block-list` files are read once and not
 /// followed; [`run`] also re-reads them when they change.
 ///
 /// # Panics
 ///
-/// If there are more `--block-list` files than the engine accepts or the direct-only routing
-/// state fails to compile, which a validated [`Config`] cannot cause (it declares no profiles
-/// and no rules), or if the `--error-page` file cannot be read; [`run`] reports such errors via
-/// [`load_block_lists`], [`routing_state`], and [`Config::error_page_template`] instead.
+/// If a `--block-list` file, the inbound password, or the `--error-page` file cannot be used, or
+/// if the direct-only routing state fails to compile, which a validated [`Config`] cannot cause
+/// (it declares no profiles and no rules); [`run`] reports such errors instead.
 pub fn build_engines(
     cfg: &Config,
     mitm: Option<&MitmState>,
@@ -233,20 +279,24 @@ pub fn build_engines(
     let block_lists = load_block_lists(cfg, logger).unwrap_or_else(|e| panic!("{e}"));
     let routing = routing_state(cfg, block_lists.as_deref())
         .expect("direct-only routing state always compiles");
+    let auth = cfg.auth.resolve().unwrap_or_else(|e| panic!("{e}"));
     let error_page = cfg.error_page_template().unwrap_or_else(|e| panic!("{e}"));
-    build_engines_with(routing, cfg, mitm, error_page, access, logger)
+    build_engines_with(routing, cfg, auth, mitm, error_page, access, logger)
 }
 
-/// Like [`build_engines`], over an already compiled routing state and a loaded error page.
+/// Like [`build_engines`], over an already compiled routing state, the resolved inbound
+/// credentials, and a loaded error page.
 pub fn build_engines_with(
     routing: SharedRouting,
     cfg: &Config,
+    auth: Option<InboundAuth>,
     mitm: Option<&MitmState>,
     error_page: ErrorPageTemplate,
     access: &AccessLogger,
     logger: &Logger,
 ) -> (HttpProxy, SocksProxy) {
-    if let Some(f) = cfg.host_filter() {
+    // The filter in use, which depends on which blocklist files could be loaded.
+    if let Some(f) = routing.load().filter.as_deref() {
         logger.info(format!(
             "destination filter enabled: {} ({} rule{})",
             f.mode_str(),
@@ -263,6 +313,13 @@ pub fn build_engines_with(
     // Only proxy-generated errors use the template; upstream responses pass through untouched.
     let mut engines =
         EngineHandlers::from_routing(routing, access, logger.clone()).with_error_page(error_page);
+    if let Some(auth) = auth {
+        logger.info(format!(
+            "inbound authentication enabled: user {:?}; SOCKS4 clients are refused",
+            auth.username()
+        ));
+        engines = engines.with_auth(Some(auth));
+    }
     if let Some(m) = mitm {
         logger.info(format!(
             "MITM enabled: CA \"{}\" valid until {}; leaf certificate TTL {}",
@@ -282,8 +339,7 @@ pub fn build_engines_with(
     )
 }
 
-/// The offline checks startup would fail on (see [`preflight`]), in startup order, plus the
-/// `--block-list` files, which startup only logs.
+/// The offline checks startup would fail on (see [`preflight`]), in startup order.
 pub fn preflight_checks(cfg: &Config) -> Result<(), String> {
     if let Some(path) = &cfg.http_access_log {
         preflight::check_log_path("--http-access-log", path)?;
@@ -291,11 +347,14 @@ pub fn preflight_checks(cfg: &Config) -> Result<(), String> {
     if let Some(path) = &cfg.socks_log {
         preflight::check_log_path("--socks-log", path)?;
     }
-    let problems = check_files(&cfg.block_lists);
-    if !problems.is_empty() {
-        return Err(problems.join("; "));
+    if !cfg.allow_missing_block_list {
+        let problems = check_files(&cfg.block_lists);
+        if !problems.is_empty() {
+            return Err(problems.join("; "));
+        }
     }
     routing_state(cfg, None).map_err(|e| e.to_string())?;
+    cfg.auth.resolve().map_err(|e| e.to_string())?;
     let mitm_options = cfg
         .resolved_mitm_options()
         .map_err(|e| format!("MITM setup failed: {e}"))?;
@@ -331,10 +390,14 @@ pub fn cmd_validate(cli: CliInput, out: &mut dyn Write, err: &mut dyn Write) -> 
             for notice in cfg.notices() {
                 let _ = writeln!(out, "{notice}");
             }
-            for warning in cfg.mitm_tls_warnings() {
+            for warning in warnings(&cfg, !settings_only) {
                 let _ = writeln!(out, "{warning}");
             }
             if !settings_only {
+                // With --allow-missing-block-list, the preflight checks let these pass.
+                for problem in check_files(&cfg.block_lists) {
+                    let _ = writeln!(out, "WARN: {problem}");
+                }
                 if let Some(notice) =
                     preflight::fd_limit_notice(cfg.max_connections, "--max-connections")
                 {

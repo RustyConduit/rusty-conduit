@@ -450,7 +450,7 @@ async fn replaced_block_list_file_applies_without_a_restart() {
             files = load_block_lists(cfg, logger).unwrap();
             let routing = routing_state(cfg, files.as_deref()).unwrap();
             let error_page = cfg.error_page_template().unwrap();
-            build_engines_with(routing, cfg, None, error_page, access, logger)
+            build_engines_with(routing, cfg, None, None, error_page, access, logger)
         },
     )
     .await;

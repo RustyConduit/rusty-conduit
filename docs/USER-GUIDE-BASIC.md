@@ -25,7 +25,7 @@ Extract it and place `rusty-conduit` (or `rusty-conduit.exe`) somewhere on your 
 Multi-arch images (`linux/amd64` and `linux/arm64`, based on Ubuntu 26.04 LTS) are published to GitHub Container Registry on each release:
 
 ```sh
-# Publish to host loopback only (recommended: there is no proxy authentication)
+# Publish to host loopback only (recommended: proxy authentication is off by default)
 docker run --rm \
   -p 127.0.0.1:3128:3128 \
   -p 127.0.0.1:1080:1080 \
@@ -163,14 +163,17 @@ rusty-conduit --log-level DEBUG
 Use `--block` or `--allow` (repeatable or comma-separated; together, `--allow` entries are exceptions to `--block`) with IPs, CIDRs, exact FQDNs, or `*.domain` wildcards:
 
 ```sh
-# Block loopback and RFC 1918 LAN ranges
-rusty-conduit --block 127.0.0.0/8,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+# Block loopback, LAN, link-local, and CGNAT ranges
+rusty-conduit --block-private
+
+# Block your own choice of destinations
+rusty-conduit --block 10.0.0.0/8,*.internal
 
 # Allow only specific domains
 rusty-conduit --allow example.com,*.example.org
 ```
 
-`--allow` on its own is an allowlist. Together with a blocklist file (next section), its rules are only exceptions and every other destination is allowed.
+`--allow` on its own is an allowlist. Together with `--block-private` or a blocklist file (next section), its rules are only exceptions and every other destination is allowed.
 
 ### Block ads, trackers and malware with blocklists
 
@@ -181,7 +184,7 @@ mkdir -p lists && curl -fsSL -o lists/pro.txt https://raw.githubusercontent.com/
 rusty-conduit --block-list lists/pro.txt
 ```
 
-Requests to a listed host now get `403` (or a SOCKS rejection). `rusty-conduit` never downloads lists itself, but it picks up a changed file within about a minute, without a restart.
+Requests to a listed host now get `403` (or a SOCKS rejection). `rusty-conduit` never downloads lists itself, but it picks up a changed file within about a minute, without a restart. It refuses to start while a list file is missing or empty; see [Blocklist files](USER-GUIDE-ADVANCED.md#blocklist-files) if yours arrive later.
 
 If a list blocks something you need, add an exception by host name, such as `--allow example.com,*.example.com` (IP and CIDR rules do not work as exceptions to a list).
 
@@ -195,11 +198,14 @@ For choosing lists and keeping them up to date, see the [blocklist guide](https:
 
 ### Listen on your LAN
 
+Require a password, so that not everyone on the network can use the proxy:
+
 ```sh
-rusty-conduit --bind 0.0.0.0
+printf '%s\n' 'a long random password' > proxy.pass && chmod 600 proxy.pass
+rusty-conduit --bind 0.0.0.0 --auth-user alice --auth-password-file proxy.pass
 ```
 
-> **Note:** There is **no proxy authentication**. Binding to a non-loopback address prints a security notice at startup — restrict access with your firewall and keep `--max-connections` bounded (see [Performance, Footprint & Sizing](PERFORMANCE-AND-SIZING.md)).
+> **Note:** Without `--auth-user` there is **no proxy authentication**. The password crosses the network in clear text, and SOCKS4 clients are refused ([Inbound authentication](USER-GUIDE-ADVANCED.md#inbound-authentication)). Binding to a non-loopback address prints a security notice at startup — restrict access with your firewall and keep `--max-connections` bounded (see [Performance, Footprint & Sizing](PERFORMANCE-AND-SIZING.md)).
 
 ### Check a configuration before starting
 

@@ -144,3 +144,78 @@ fn validate_checks_block_lists_unless_settings_only() {
     let (code, _, err) = run(&["--block-list", missing, "validate", "--settings-only"]);
     assert_eq!(code, Some(0), "{err}");
 }
+
+#[test]
+fn validate_warns_about_allowed_missing_block_lists() {
+    let missing = "/nonexistent-rusty-conduit-dir/list.txt";
+    let args = [
+        "--block-list",
+        missing,
+        "--allow-missing-block-list",
+        "validate",
+    ];
+    let (code, out, err) = run(&args);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(
+        out.contains(&format!(
+            "WARN: blocklist list.txt: cannot read {missing}: "
+        )),
+        "{out}"
+    );
+    let (code, out, err) = run(&[&args[..], &["--settings-only"]].concat());
+    assert_eq!(code, Some(0), "{err}");
+    assert!(!out.contains("WARN"), "{out}");
+}
+
+#[test]
+fn validate_resolves_the_inbound_password_unless_settings_only() {
+    let config = TempFile::new(
+        "auth",
+        "[auth]\nusername = \"alice\"\npassword_file = \"/nonexistent/pw\"\n",
+    );
+    let (code, _, err) = run(&["validate", "--config", config.path()]);
+    assert_eq!(code, Some(1));
+    assert!(
+        err.starts_with(
+            "config invalid: inbound authentication: cannot read the password: \
+             password file /nonexistent/pw: "
+        ),
+        "{err}"
+    );
+    let (code, _, err) = run(&["validate", "--config", config.path(), "--settings-only"]);
+    assert_eq!(code, Some(0), "{err}");
+
+    // Half a configuration is wrong in the settings themselves.
+    let (code, _, err) = run(&["--auth-user", "alice", "validate", "--settings-only"]);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("username but no password"), "{err}");
+}
+
+#[test]
+fn validate_warns_about_inline_secrets_without_showing_them() {
+    let config = TempFile::new(
+        "inline",
+        "[auth]\nusername = \"alice\"\npassword = \"canary-secret\"\n",
+    );
+    let (code, out, err) = run(&["validate", "--config", config.path(), "--settings-only"]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(
+        out.contains("WARN: auth.password is set in clear text in the config file"),
+        "{out}"
+    );
+    assert!(!out.contains("canary-secret"), "{out}");
+    let world = "is accessible to other users";
+    assert!(!out.contains(world), "no file is looked at: {out}");
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for (mode, warns) in [(0o644, true), (0o600, false)] {
+            fs::set_permissions(config.path(), fs::Permissions::from_mode(mode)).unwrap();
+            let (code, out, err) = run(&["validate", "--config", config.path()]);
+            assert_eq!(code, Some(0), "{err}");
+            let warning = format!("WARN: --config {} {world}", config.path());
+            assert_eq!(out.contains(&warning), warns, "{mode:o}: {out}");
+        }
+    }
+}
