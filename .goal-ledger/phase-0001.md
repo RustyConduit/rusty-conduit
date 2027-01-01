@@ -1,6 +1,6 @@
 # phase-0001 — Bound TOML config and MITM passphrase file reads with zeroization (F-28, F-30)
 
-- Status: todo
+- Status: ongoing
 - Owner: executor
 - Depends on: none
 - Goal: Enforce bounded regular-file reads with `zeroize` buffer wiping for `--config` (4 MiB) and `--mitm-ca-passphrase-file` (64 KiB), and wire `resolved_mitm_options` into `run` and `preflight_checks` so startup and `validate` enforce the bounds immediately while pinned to engine v0.9.0.

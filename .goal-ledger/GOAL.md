@@ -24,13 +24,13 @@
 - Work upstream at start: none
 
 ## Phases
-- [todo] phase-0001 — Bound TOML config and MITM passphrase file reads with zeroization (F-28, F-30)
+- [ongoing] phase-0001 — Bound TOML config and MITM passphrase file reads with zeroization (F-28, F-30)
 - [todo] phase-0002 — Update DOX.md and run full CI verification
 
 ## Handoff
-- Current position: phase-0001 delegated
+- Current position: phase-0001 executing
 - Next role: executor
-- Next action: execute phase-0001
+- Next action: finish phase-0001
 - Last verified evidence: Goal Ledger valid (2 phases, 0 warnings)
 - Blockers: none
 
