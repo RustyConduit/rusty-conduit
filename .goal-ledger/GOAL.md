@@ -28,10 +28,10 @@
 - [todo] phase-0002 — Update DOX.md and run full CI verification
 
 ## Handoff
-- Current position: phase-0001 done
-- Next role: planner
-- Next action: review phase-0001 and continue
-- Last verified evidence: phase-0001 Verify block exited 0 (fmt, clippy, test, pure-Rust crypto check)
+- Current position: phase-0002 delegated
+- Next role: executor
+- Next action: execute phase-0002
+- Last verified evidence: planner verified phase-0001 Verify block exit 0 (65 unit + 45 integration tests, fmt, clippy, PURE_RUST_CRYPTO_OK)
 - Blockers: none
 
 ## Review
@@ -45,3 +45,4 @@
 - user approved Gates A-C; created isolated branch goal/20270101-direct-zero-ux-security from main@da4c8df8fd6ab481dca9663da955b8366debe70f
 - began execution; delegated phase-0001 to herdr-subagent claude (opus, effort=high)
 - phase-0001 done: bounded, zeroized config and passphrase file reads wired into startup and validate
+- planner accepted phase-0001 and delegated phase-0002 to herdr-subagent claude (opus, effort=high)
