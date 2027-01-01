@@ -25,12 +25,12 @@
 
 ## Phases
 - [done] phase-0001 — Bound TOML config and MITM passphrase file reads with zeroization (F-28, F-30)
-- [todo] phase-0002 — Update DOX.md and run full CI verification
+- [ongoing] phase-0002 — Update DOX.md and run full CI verification
 
 ## Handoff
-- Current position: phase-0002 delegated
+- Current position: phase-0002 executing
 - Next role: executor
-- Next action: execute phase-0002
+- Next action: finish phase-0002
 - Last verified evidence: planner verified phase-0001 Verify block exit 0 (65 unit + 45 integration tests, fmt, clippy, PURE_RUST_CRYPTO_OK)
 - Blockers: none
 
