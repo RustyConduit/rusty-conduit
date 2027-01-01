@@ -107,7 +107,11 @@ pub async fn run(cfg: Config, logger: Logger) -> ExitCode {
             return ExitCode::from(EXIT_FATAL);
         }
     };
-    let mitm = match MitmState::from_options(&cfg.mitm_options()) {
+    let mitm = match cfg
+        .resolved_mitm_options()
+        .map_err(mitm::MitmError::from)
+        .and_then(|options| MitmState::from_options(&options))
+    {
         Ok(m) => m,
         Err(e) => {
             logger.fatal(format!("MITM setup failed: {e}"));
@@ -292,7 +296,10 @@ pub fn preflight_checks(cfg: &Config) -> Result<(), String> {
         return Err(problems.join("; "));
     }
     routing_state(cfg, None).map_err(|e| e.to_string())?;
-    preflight::check_mitm(&cfg.mitm_options())?;
+    let mitm_options = cfg
+        .resolved_mitm_options()
+        .map_err(|e| format!("MITM setup failed: {e}"))?;
+    preflight::check_mitm(&mitm_options)?;
     cfg.error_page_template().map(|_| ())
 }
 
@@ -723,5 +730,49 @@ mod tests {
         let (http, _socks) = build_engines(&Config::default(), None, &access, &quiet_logger());
         assert!(http.error_page().is_builtin());
         let _ = std::fs::remove_file(&page);
+    }
+
+    /// Bad passphrase files, each with its error: an oversized file, a folder, and (on Unix)
+    /// `/dev/zero`, which never ends. The first one is a temporary file.
+    fn bad_passphrase_files() -> Vec<(std::path::PathBuf, &'static str)> {
+        let huge = std::env::temp_dir().join(format!("rc-lib-huge-{}.secret", std::process::id()));
+        std::fs::write(&huge, "canary-secret".repeat(64 * 1024)).unwrap();
+        let mut out = vec![
+            (huge, "file is larger than 64 KiB"),
+            (std::env::temp_dir(), "not a regular file"),
+        ];
+        if cfg!(unix) {
+            out.push(("/dev/zero".into(), "not a regular file"));
+        }
+        out
+    }
+
+    #[tokio::test]
+    async fn bad_passphrase_files_fail_validate_and_startup() {
+        let files = bad_passphrase_files();
+        let log = std::env::temp_dir().join(format!("rc-lib-fatal-{}.log", std::process::id()));
+        for (path, problem) in &files {
+            // The passphrase file is read before the CA, which does not exist here.
+            let cfg = Config {
+                mitm_ca_p12: Some("/definitely/not/here.p12".into()),
+                mitm_ca_passphrase_file: Some(path.clone()),
+                ..Config::default()
+            };
+            let expected = format!(
+                "MITM setup failed: failed to read passphrase file {}: {problem}",
+                path.display()
+            );
+            assert_eq!(preflight_checks(&cfg), Err(expected.clone()));
+
+            let file = std::fs::File::create(&log).unwrap();
+            let logger = Logger::with_writer(LogLevel::Info, Box::new(file));
+            let code = run(cfg, logger).await;
+            assert_eq!(code, ExitCode::from(EXIT_FATAL));
+            let text = std::fs::read_to_string(&log).unwrap();
+            assert!(text.contains("FATAL") && text.contains(&expected), "{text}");
+            assert!(!text.contains("canary-secret"), "{text}");
+        }
+        std::fs::remove_file(log).ok();
+        std::fs::remove_file(&files[0].0).ok();
     }
 }
