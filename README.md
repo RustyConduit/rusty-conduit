@@ -10,8 +10,8 @@
 
 > [!IMPORTANT]
 > **For development, testing, labs, and homelabs.** These tools are well tested and built
-> with care, but nothing here is promised to be production-ready, and the proxies have **no
-> inbound authentication**. Keep them on loopback or a private network you control.
+> with care, but nothing here is promised to be production-ready, and **inbound authentication is
+> off by default**. Keep them on loopback or a private network you control.
 
 ---
 
@@ -23,7 +23,8 @@
 
 - **One binary, every client protocol:** Plain HTTP forwarding, HTTPS `CONNECT`, SOCKS4, SOCKS4a, and SOCKS5 on separate ports (`3128` / `1080`) or **auto-multiplexed on one port**.
 - **Live ad & tracker blocklists:** Load domain lists, hosts files, or AdGuard DNS filters (`--block-list`); updated files reload automatically without dropping open connections, and `--allow` carves out exceptions.
-- **Destination filtering & egress control:** Restrict traffic with `--allow` / `--block` (IP, CIDR, FQDN, `*.domain`), checked against both hostnames and resolved IPs before dialing.
+- **Destination filtering & egress control:** Restrict traffic with `--allow` / `--block` (IP, CIDR, FQDN, `*.domain`), checked against both hostnames and resolved IPs before dialing. `--block-private` blocks private and loopback networks in one flag.
+- **Optional client login:** Require one username and password (`--auth-user`, `--auth-password-file`) from HTTP and SOCKS5 clients.
 - **Light & zero-caching:** ~7 MB RAM idle and ~26 KB per open tunnel on Linux (see [sizing](docs/PERFORMANCE-AND-SIZING.md)). Never caches HTTP responses or DNS, streams bodies directly, and keeps long silent tunnels alive with TCP keepalive.
 - **Opt-in pure-Rust HTTPS MITM:** Off by default and never auto-generates a CA. Bring your own PEM or PKCS#12 CA (`rustls` + `ring`, zero OpenSSL), with per-host bypass and lab-origin verification controls.
 - **Built for operators & CI:** `CLI > env > TOML` configuration, `validate` dry-run checks, structured `text` (logfmt) or `json` (NDJSON) access logs, custom HTML error pages, and multi-arch Docker images (`amd64` / `arm64`).

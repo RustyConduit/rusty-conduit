@@ -38,7 +38,7 @@ docker run -d --name rusty-conduit --restart unless-stopped \
   ghcr.io/rustyconduit/rusty-conduit:2
 ```
 
-- **Publish on `127.0.0.1`.** Inside the container the proxy listens on `0.0.0.0`, so the `SECURITY NOTICE` at startup is expected. What decides who can reach it is the host side of `-p`: `-p 3128:3128` without an address exposes the proxy to your network, and there is **no proxy authentication**.
+- **Publish on `127.0.0.1`.** Inside the container the proxy listens on `0.0.0.0`, so the `SECURITY NOTICE` at startup is expected. What decides who can reach it is the host side of `-p`: `-p 3128:3128` without an address exposes the proxy to your network, and **proxy authentication is off by default** ([Inbound authentication](USER-GUIDE-ADVANCED.md#inbound-authentication)).
 - **Flags and environment variables** work as usual: put flags after the image name, or pass `-e RUSTY_CONDUIT_*` variables.
 - **Memory:** the image sets `MALLOC_ARENA_MAX=2`, which keeps memory low on hosts with many CPUs. Leave it in place unless you measure otherwise; see [Performance, Footprint & Sizing](PERFORMANCE-AND-SIZING.md#memory-on-many-core-linux-malloc_arena_max).
 - **Logs:** `docker logs -f rusty-conduit`.
@@ -101,6 +101,8 @@ docker run -d --name rusty-conduit \
 Do not mount a single list file. An update usually replaces the file by renaming a new one over it, and a single-file mount stays tied to the old file, so the proxy never sees the update. If you already mount a configuration directory at `/etc/rusty-conduit`, put the lists in its `lists` subfolder instead of adding a second mount.
 
 The proxy never downloads lists itself; the [blocklist guide](https://github.com/RustyConduit/rusty-conduit-series/blob/main/docs/BLOCKLISTS.md) shows how to update them on a schedule.
+
+The proxy refuses to start while a list file is missing. If a scheduled job or another container downloads the lists after the proxy starts, add `--allow-missing-block-list`.
 
 ---
 
@@ -191,7 +193,7 @@ docker run -d --name rusty-conduit \
   ghcr.io/rustyconduit/rusty-conduit:2
 ```
 
-Keep the published ports on `127.0.0.1`, or behind a firewall, until proxy authentication exists.
+Keep the published ports on `127.0.0.1`, or behind a firewall. If other machines need the proxy, also require a password: mount it as a file and set `--auth-user` and `--auth-password-file`.
 
 ---
 
@@ -318,7 +320,8 @@ Tools differ in which names they read: `curl`, for example, ignores `HTTP_PROXY`
 | :--- | :--- | :--- |
 | `FATAL failed to open access log: ... Permission denied` | The container's UID cannot create files in the log directory | Use a named volume, or a host directory the container's UID can write ([File ownership](#file-ownership-on-linux-hosts)) |
 | `FATAL MITM setup failed: failed to read MITM CA file ...: Permission denied` | The key file is not readable by the container's UID | Run as your own UID, or `sudo chown 10001` the key ([File ownership](#file-ownership-on-linux-hosts)) |
-| Clients on other machines cannot connect | The ports are published on `127.0.0.1` | Publish on a LAN address or `0.0.0.0` only behind a firewall: there is no proxy authentication |
+| Clients on other machines cannot connect | The ports are published on `127.0.0.1` | Publish on a LAN address or `0.0.0.0` only behind a firewall and with `--auth-user` set |
+| `FATAL config invalid: blocklist ...: cannot read ...` at startup | A `--block-list` file is not in the mounted directory yet | Download the list before the start, or add `--allow-missing-block-list` |
 | `SECURITY NOTICE: binding to non-loopback address 0.0.0.0` at startup | Expected: the proxy listens on all interfaces inside the container | Control exposure with the host side of `-p` |
 | Memory is much higher than the sizing guide says | `MALLOC_ARENA_MAX` was overridden or unset, so glibc allocates a memory arena per worker thread | Keep the image default, `MALLOC_ARENA_MAX=2` ([section 6](#6-resource-limits)) |
 | `docker: Error response from daemon: ... Bind for 127.0.0.1:3128 failed` | Another process on the host uses the port | Change the host side only, for example `-p 127.0.0.1:8080:3128` |
