@@ -1,10 +1,12 @@
 # rusty-conduit
 
-**A fast, lightweight, zero-caching HTTP/HTTPS and SOCKS4/4a/5 proxy server in a single Rust binary — with optional pure-Rust HTTPS MITM inspection.**
+**A single-binary HTTP/HTTPS and SOCKS4/4a/5 proxy daemon in Rust—with live blocklists, allow/block rules, structured logs, and opt-in pure-Rust HTTPS MITM.**
 
 [![Release](https://img.shields.io/github/v/release/RustyConduit/rusty-conduit)](https://github.com/RustyConduit/rusty-conduit/releases)
 [![License](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](LICENSE)
 [![Website](https://img.shields.io/badge/website-rustyconduit.lazyway.io-2563eb)](https://rustyconduit.lazyway.io/)
+
+[Releases](https://github.com/RustyConduit/rusty-conduit/releases) · [Basic Guide](docs/USER-GUIDE-BASIC.md) · [Advanced Reference](docs/USER-GUIDE-ADVANCED.md) · [Docker Guide](docs/DOCKER-GUIDE.md) · [Sizing](docs/PERFORMANCE-AND-SIZING.md) · [Desktop App](https://github.com/RustyConduit/rusty-conduit-gui)
 
 > [!IMPORTANT]
 > **For development, testing, labs, and homelabs.** These tools are well tested and built
@@ -13,71 +15,56 @@
 
 ---
 
-## Why rusty-conduit?
+<p align="center">
+  <img src="https://raw.githubusercontent.com/RustyConduit/rusty-conduit-series/main/site/img/flow-direct.svg" alt="Apps connect to rusty-conduit on 127.0.0.1:3128 or :1080, which enforces allow and block lists, logs each connection, and dials allowed destinations directly">
+</p>
 
-- **One binary, all protocols:** Serves plain HTTP forwarding, HTTPS `CONNECT`, SOCKS4, SOCKS4a, and SOCKS5 on separate ports (`3128` / `1080`) or **auto-multiplexed on a single port**.
-- **Strictly zero caching:** Never caches HTTP responses, DNS lookups, or upstream connections, and streams bodies without full buffering. The **only** in-memory cache is for dynamically signed MITM leaf certificates — strictly bounded by TTL and max-entry caps.
-- **Pure-Rust TLS, zero OpenSSL:** Built on `rustls` + `ring`, `rcgen`, and `p12-keystore`. Identical single-binary builds on **Linux, macOS (Apple Silicon & Intel), and Windows (`amd64` & `arm64`)**.
-- **Opt-in HTTPS MITM without surprises:** OFF by default and **never auto-generates a CA**. Bring your own PEM or PKCS#12 CA, inspect HTTP/1.1 & HTTP/2 traffic, and optionally block web traffic over SOCKS (`--socks-block-web`). Upstream certificates are verified strictly by default; for lab or self-signed origins, `--mitm-insecure-host <RULE>` (TOML `[mitm] insecure_hosts`) skips verification only for matching hosts, IPs, or CIDRs, and `--mitm-insecure` (TOML `[mitm] insecure = true`) blindly trusts every upstream — **unsafe**, and logged as a startup warning. `--mitm-bypass-host <RULE>` (TOML `[mitm] bypass_hosts`) keeps certificate-pinned or sensitive destinations out of interception entirely: they get a plain opaque tunnel.
-- **Your own error pages:** Swap the built-in HTML for proxy-generated errors (`400`, `403`, `502`, `504`, …) with `--error-page <PATH>` (`RUSTY_CONDUIT_ERROR_PAGE`, TOML `error_page`), using the `{{status}}`, `{{reason}}`, `{{message}}`, and `{{target}}` placeholders (HTML-escaped). Responses from upstream origins are never altered.
-- **Destination allowlist / blocklist:** Restrict egress with `--allow` or `--block` (IP, CIDR, exact FQDN, or `*.domain` wildcards), checking both hostnames and resolved IPs before connecting.
-- **Blocklists:** Block ads, trackers, and malware with lists you download (domain lists, hosts files, or AdGuard DNS filters): `--block-list <PATH>` re-reads a file when it changes, and `--allow` then holds only exceptions. See [how to set it up](docs/USER-GUIDE-BASIC.md#block-ads-trackers-and-malware-with-blocklists).
-- **Survives long silent connections:** No idle timeout on established tunnels, plus TCP keepalive on client and upstream sockets (default `60s` idle / `10s` × `5` probes) so NAT, firewalls, and VPNs don't drop agents waiting on slow responses.
-- **Built for operators:** `CLI > env > TOML` configuration, 6 diagnostic log levels, structured `text` (logfmt) or `json` (NDJSON) access/SOCKS logs, graceful shutdown draining, and built-in connection & cert-cache caps, with a small footprint: about 7 MB idle and 26 KB per open tunnel (Linux with `MALLOC_ARENA_MAX=2`, which the container image sets; see [sizing](docs/PERFORMANCE-AND-SIZING.md)).
+## Highlights
 
----
+- **One binary, every client protocol:** Plain HTTP forwarding, HTTPS `CONNECT`, SOCKS4, SOCKS4a, and SOCKS5 on separate ports (`3128` / `1080`) or **auto-multiplexed on one port**.
+- **Live ad & tracker blocklists:** Load domain lists, hosts files, or AdGuard DNS filters (`--block-list`); updated files reload automatically without dropping open connections, and `--allow` carves out exceptions.
+- **Destination filtering & egress control:** Restrict traffic with `--allow` / `--block` (IP, CIDR, FQDN, `*.domain`), checked against both hostnames and resolved IPs before dialing.
+- **Light & zero-caching:** ~7 MB RAM idle and ~26 KB per open tunnel on Linux (see [sizing](docs/PERFORMANCE-AND-SIZING.md)). Never caches HTTP responses or DNS, streams bodies directly, and keeps long silent tunnels alive with TCP keepalive.
+- **Opt-in pure-Rust HTTPS MITM:** Off by default and never auto-generates a CA. Bring your own PEM or PKCS#12 CA (`rustls` + `ring`, zero OpenSSL), with per-host bypass and lab-origin verification controls.
+- **Built for operators & CI:** `CLI > env > TOML` configuration, `validate` dry-run checks, structured `text` (logfmt) or `json` (NDJSON) access logs, custom HTML error pages, and multi-arch Docker images (`amd64` / `arm64`).
 
-## Quick Start
+## Try it in 60 seconds
 
-### 1. Download or install
-
-Download a prebuilt package for Linux, macOS, or Windows (`amd64` / `arm64`) from **[Releases](https://github.com/RustyConduit/rusty-conduit/releases)**, run with Docker, or build from source with Rust:
+Download a prebuilt binary from **[Releases](https://github.com/RustyConduit/rusty-conduit/releases)**, build with `cargo install --path .`, or run with Docker:
 
 ```sh
-# Docker (multi-arch: linux/amd64, linux/arm64); see the Docker Guide for Compose
 docker run --rm -p 127.0.0.1:3128:3128 -p 127.0.0.1:1080:1080 ghcr.io/rustyconduit/rusty-conduit:2
 
-# Or build from source
-cargo install --path .
+# In another terminal
+curl -x http://127.0.0.1:3128 https://example.com/
+curl --socks5-hostname 127.0.0.1:1080 https://example.com/
 ```
 
-### 2. Run
+Run locally with a blocklist, or multiplex HTTP and SOCKS on one port with live debug logs:
 
 ```sh
-# Defaults: 127.0.0.1:3128 (HTTP/HTTPS) and 127.0.0.1:1080 (SOCKS4/4a/5), MITM OFF
-rusty-conduit
-```
-
-### 3. Test
-
-```sh
-rusty-conduit validate --config proxy.toml                     # Check config without binding
-curl -x http://127.0.0.1:3128 http://example.com/              # Plain HTTP
-curl -x http://127.0.0.1:3128 https://example.com/             # Opaque HTTPS CONNECT
-curl --socks5-hostname 127.0.0.1:1080 https://example.com/     # SOCKS5 (remote DNS)
-curl --socks4a 127.0.0.1:1080 http://example.com/              # SOCKS4a (remote DNS)
-```
-
-Want a single port for everything, or live traffic logs?
-
-```sh
+rusty-conduit --block-list lists/pro.txt
 rusty-conduit --http-port 8888 --socks-port 8888 --log-level DEBUG
+rusty-conduit validate --config proxy.toml
 ```
 
----
+## Part of the RustyConduit family
+
+- Want a point-and-click tray app with live traffic topology, auto-updating blocklists, and an encrypted vault? Use **[RustyConduit Desktop App](https://github.com/RustyConduit/rusty-conduit-gui)**—it exports `config.toml` straight to `rusty-conduit`.
+- Need to egress through an SSH bastion or share your connection via `ssh -R`? Use **[rusty-conduit-ssh](https://github.com/RustyConduit/rusty-conduit-ssh)**.
+- Need rule-based routing, failover chains, and hot reload across multiple upstreams? Use **[rusty-conduit-switch](https://github.com/RustyConduit/rusty-conduit-switch)**.
+- Looking for full Docker Compose recipes, HAProxy scale-out, and blocklist updaters? Start at **[rusty-conduit-series](https://github.com/RustyConduit/rusty-conduit-series)**.
 
 ## Documentation
 
 | Guide | What's inside |
 | :--- | :--- |
-| **[Basic User Guide](docs/USER-GUIDE-BASIC.md)** | Installing, connecting browsers/CLI tools, common flags, single-port mode, and watching logs |
-| **[Advanced User Guide](docs/USER-GUIDE-ADVANCED.md)** | Full CLI/env/TOML reference, HTTPS MITM inspection, `--socks-block-web`, JSON logging, and custom error pages |
-| **[MITM CA Guide](docs/MITM-CA-GUIDE.md)** | Generating your own PEM or PKCS#12 CA with `openssl` and trusting it on Linux, macOS, Windows, and Firefox |
-| **[Performance, Footprint & Sizing](docs/PERFORMANCE-AND-SIZING.md)** | Measured CPU/RAM footprint, `ulimit -n` and `somaxconn` limits, concurrent user sizing, and resource caps |
-| **[Docker Guide](docs/DOCKER-GUIDE.md)** | Images, `docker run` and Compose examples, config and log mounts, MITM secrets, limits, health checks, and hardening |
-| **[TODO](docs/TODO.md)** | Planned features (proxy auth, SOCKS5 `UDP ASSOCIATE`, TLS-over-SOCKS MITM, and more) |
-
----
+| **[Basic User Guide](docs/USER-GUIDE-BASIC.md)** | Installing, connecting browsers & CLI tools, common flags, single-port mux, blocklists, and watching logs |
+| **[Advanced User Guide](docs/USER-GUIDE-ADVANCED.md)** | Complete CLI / env / TOML reference, HTTPS MITM, `--mitm-bypass-host`, `--socks-block-web`, JSON logs, and custom error pages |
+| **[MITM CA Guide](docs/MITM-CA-GUIDE.md)** | Creating your own PEM or PKCS#12 CA with `openssl` and trusting it across Linux, macOS, Windows, and Firefox |
+| **[Performance, Footprint & Sizing](docs/PERFORMANCE-AND-SIZING.md)** | Measured CPU/RAM footprint, `ulimit -n` and `somaxconn` tuning, concurrent sizing, and caps |
+| **[Docker Guide](docs/DOCKER-GUIDE.md)** | Images, `docker run` and Compose setups, config/log mounts, MITM secrets, health checks, and hardening |
+| **[TODO](docs/TODO.md)** | Planned features and open items |
 
 ## License
 
