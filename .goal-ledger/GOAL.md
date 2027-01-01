@@ -6,7 +6,7 @@
 - Done when: Both phases pass their checks, `DOX.md` matches the updated behavior, and the full CI verification suite (`cargo fmt --check`, `clippy`, `test`, `rustdoc`, and `check-pure-rust-crypto.py`) exits 0.
 - Goal status: executing
 - Goal status meaning: drafting | approved | executing | blocked-on-human | in-review | awaiting-acceptance | completed | abandoned
-- Last completed phase: phase-0001
+- Last completed phase: phase-0002
 
 ## Execution
 - Execution mode: delegated
@@ -25,13 +25,13 @@
 
 ## Phases
 - [done] phase-0001 — Bound TOML config and MITM passphrase file reads with zeroization (F-28, F-30)
-- [ongoing] phase-0002 — Update DOX.md and run full CI verification
+- [done] phase-0002 — Update DOX.md and run full CI verification
 
 ## Handoff
-- Current position: phase-0002 executing
-- Next role: executor
-- Next action: finish phase-0002
-- Last verified evidence: planner verified phase-0001 Verify block exit 0 (65 unit + 45 integration tests, fmt, clippy, PURE_RUST_CRYPTO_OK)
+- Current position: phase-0002 done
+- Next role: planner
+- Next action: review phase-0002 and continue
+- Last verified evidence: phase-0002 full CI verification exit 0 (65 unit + 45 integration tests, fmt, clippy, rustdoc, PURE_RUST_CRYPTO_OK)
 - Blockers: none
 
 ## Review
@@ -46,3 +46,4 @@
 - began execution; delegated phase-0001 to herdr-subagent claude (opus, effort=high)
 - phase-0001 done: bounded, zeroized config and passphrase file reads wired into startup and validate
 - planner accepted phase-0001 and delegated phase-0002 to herdr-subagent claude (opus, effort=high)
+- phase-0002 done: DOX.md documents the bounded, zeroized reads; full CI verification exits 0
