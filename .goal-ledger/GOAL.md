@@ -6,7 +6,7 @@
 - Done when: Both phases pass their checks, `DOX.md` matches the updated behavior, and the full CI verification suite (`cargo fmt --check`, `clippy`, `test`, `rustdoc`, and `check-pure-rust-crypto.py`) exits 0.
 - Goal status: executing
 - Goal status meaning: drafting | approved | executing | blocked-on-human | in-review | awaiting-acceptance | completed | abandoned
-- Last completed phase: none
+- Last completed phase: phase-0001
 
 ## Execution
 - Execution mode: delegated
@@ -24,14 +24,14 @@
 - Work upstream at start: none
 
 ## Phases
-- [ongoing] phase-0001 — Bound TOML config and MITM passphrase file reads with zeroization (F-28, F-30)
+- [done] phase-0001 — Bound TOML config and MITM passphrase file reads with zeroization (F-28, F-30)
 - [todo] phase-0002 — Update DOX.md and run full CI verification
 
 ## Handoff
-- Current position: phase-0001 executing
-- Next role: executor
-- Next action: finish phase-0001
-- Last verified evidence: Goal Ledger valid (2 phases, 0 warnings)
+- Current position: phase-0001 done
+- Next role: planner
+- Next action: review phase-0001 and continue
+- Last verified evidence: phase-0001 Verify block exited 0 (fmt, clippy, test, pure-Rust crypto check)
 - Blockers: none
 
 ## Review
@@ -44,3 +44,4 @@
 - created ledger with 2 phases
 - user approved Gates A-C; created isolated branch goal/20270101-direct-zero-ux-security from main@da4c8df8fd6ab481dca9663da955b8366debe70f
 - began execution; delegated phase-0001 to herdr-subagent claude (opus, effort=high)
+- phase-0001 done: bounded, zeroized config and passphrase file reads wired into startup and validate

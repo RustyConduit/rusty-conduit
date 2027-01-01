@@ -11,6 +11,7 @@
 use std::ffi::OsString;
 use std::fmt;
 use std::fs;
+use std::io::{self, Read};
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -18,11 +19,12 @@ use std::time::Duration;
 use clap::parser::ValueSource;
 use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser, Subcommand};
 use serde::Deserialize;
+use zeroize::Zeroizing;
 
 use crate::filter::{FilterRule, HostFilter};
 use crate::http::ErrorPageTemplate;
 use crate::logging::{LogFormat, LogLevel};
-use crate::mitm::{MitmOptions, UpstreamTlsVerification};
+use crate::mitm::{MitmOptions, PassphraseError, UpstreamTlsVerification};
 use crate::net::KeepaliveSettings;
 use crate::routing::RoutingInput;
 use crate::server::ServerOptions;
@@ -49,6 +51,10 @@ pub const MAX_TCP_KEEPALIVE_DURATION: Duration = Duration::from_secs(32_767);
 pub const MAX_TCP_KEEPALIVE_RETRIES: u32 = 127;
 /// Default cap on cached MITM leaf certificates (`0` = unlimited).
 pub const DEFAULT_MITM_CERT_CACHE_MAX_ENTRIES: usize = 10_240;
+/// Largest `--config` file accepted, in bytes (4 MiB).
+const MAX_CONFIG_FILE_SIZE: usize = 4 * 1024 * 1024;
+/// Largest `--mitm-ca-passphrase-file` accepted, in bytes (64 KiB).
+const MAX_SECRET_FILE_SIZE: usize = 64 * 1024;
 
 /// The version `--version` and the startup banner report.
 ///
@@ -226,6 +232,53 @@ pub struct FileConfig {
 /// The `[mitm]` and `[logging]` tables, shared with the other rusty-conduit CLIs.
 pub use rusty_conduit_engine::cli_support::file::{FileLoggingConfig, FileMitmConfig};
 
+/// Reads a regular file of at most `max_bytes` bytes. The buffer is wiped when dropped, because
+/// every file read here can hold a secret.
+fn read_bounded(path: &Path, max_bytes: usize) -> io::Result<Zeroizing<Vec<u8>>> {
+    let not_regular = || io::Error::new(io::ErrorKind::InvalidInput, "not a regular file");
+    // Checked before opening, because opening a FIFO blocks, and again on the open handle in
+    // case the path was swapped in between.
+    if !fs::metadata(path)?.is_file() {
+        return Err(not_regular());
+    }
+    let file = fs::File::open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(not_regular());
+    }
+    // Allocated once: a buffer that grows leaves copies behind that are not wiped.
+    let mut bytes = Zeroizing::new(Vec::with_capacity(max_bytes + 1));
+    file.take(max_bytes as u64 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > max_bytes {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("file is larger than {} KiB", max_bytes / 1024),
+        ));
+    }
+    Ok(bytes)
+}
+
+/// `bytes` as text, with the error of [`fs::read_to_string`], which never shows the content.
+fn utf8(bytes: &[u8]) -> io::Result<&str> {
+    std::str::from_utf8(bytes).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "stream did not contain valid UTF-8",
+        )
+    })
+}
+
+/// Reads a passphrase file of at most 64 KiB, without one trailing newline, as the engine does.
+/// Errors never show the content.
+fn read_secret_file(path: &Path) -> io::Result<String> {
+    let bytes = read_bounded(path, MAX_SECRET_FILE_SIZE)?;
+    let text = utf8(&bytes)?;
+    let secret = text
+        .strip_suffix("\r\n")
+        .or_else(|| text.strip_suffix('\n'))
+        .unwrap_or(text);
+    Ok(secret.to_string())
+}
+
 impl FileConfig {
     /// Parse TOML text.
     pub fn from_toml_str(text: &str, path: &Path) -> Result<Self, ConfigError> {
@@ -235,13 +288,14 @@ impl FileConfig {
         })
     }
 
-    /// Read and parse a TOML file.
+    /// Read and parse a TOML file: a regular file of at most 4 MiB.
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
-        let text = fs::read_to_string(path).map_err(|source| ConfigError::ReadFile {
+        let read_error = |source| ConfigError::ReadFile {
             path: path.to_path_buf(),
             source,
-        })?;
-        Self::from_toml_str(&text, path)
+        };
+        let bytes = read_bounded(path, MAX_CONFIG_FILE_SIZE).map_err(read_error)?;
+        Self::from_toml_str(utf8(&bytes).map_err(read_error)?, path)
     }
 }
 
@@ -663,6 +717,21 @@ impl Config {
         opts
     }
 
+    /// [`Self::mitm_options`] with the passphrase file already read, because the engine would
+    /// read a file of any kind and size. Nothing is read while MITM is off, or when an inline
+    /// passphrase is set, which the engine prefers.
+    pub(crate) fn resolved_mitm_options(&self) -> Result<MitmOptions, PassphraseError> {
+        let mut options = self.mitm_options();
+        if options.enabled() && options.passphrase.is_none() {
+            if let Some(path) = options.passphrase_file.take() {
+                let passphrase =
+                    read_secret_file(&path).map_err(|source| PassphraseError { path, source })?;
+                options.passphrase = Some(passphrase);
+            }
+        }
+        Ok(options)
+    }
+
     /// Startup warnings about relaxed upstream TLS verification (empty unless MITM is on).
     pub fn mitm_tls_warnings(&self) -> Vec<String> {
         if !self.mitm_enabled() {
@@ -725,23 +794,19 @@ impl Config {
     }
 
     /// Resolve the CA passphrase from the inline value or the passphrase file
-    /// (trailing `\n` / `\r\n` trimmed).
+    /// (a regular file of at most 64 KiB; trailing `\n` / `\r\n` trimmed).
     pub fn resolve_passphrase(&self) -> Result<Option<String>, ConfigError> {
         if let Some(p) = &self.mitm_ca_passphrase {
             return Ok(Some(p.clone()));
         }
         match &self.mitm_ca_passphrase_file {
             Some(path) => {
-                let text =
-                    fs::read_to_string(path).map_err(|source| ConfigError::ReadPassphraseFile {
+                read_secret_file(path)
+                    .map(Some)
+                    .map_err(|source| ConfigError::ReadPassphraseFile {
                         path: path.clone(),
                         source,
-                    })?;
-                let trimmed = text
-                    .strip_suffix("\r\n")
-                    .or_else(|| text.strip_suffix('\n'))
-                    .unwrap_or(&text);
-                Ok(Some(trimmed.to_string()))
+                    })
             }
             None => Ok(None),
         }
@@ -2132,5 +2197,152 @@ allow = ["example.com", "192.168.0.0/16"]
             err.starts_with(&format!("cannot read --error-page {}", missing.display())),
             "{err}"
         );
+    }
+
+    // ---- Bounded file reads ----
+
+    const CANARY: &str = "canary-secret";
+
+    /// A file of `len` bytes that starts with `head`; the rest is a hole that reads as zeros.
+    fn sized_file(head: &str, len: usize) -> PathBuf {
+        let path = temp_file(head);
+        let file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.set_len(len as u64).unwrap();
+        path
+    }
+
+    /// What no file setting may accept, each with its error. Blocks or never ends without the
+    /// checks in `read_bounded`.
+    fn special_files() -> Vec<(PathBuf, &'static str)> {
+        let mut out = vec![(std::env::temp_dir(), "not a regular file")];
+        if cfg!(unix) {
+            out.push(("/dev/zero".into(), "not a regular file"));
+        }
+        out
+    }
+
+    /// [`special_files`] and files that no secret setting may accept but that hold `CANARY`,
+    /// which no error may show.
+    fn bad_secret_files() -> Vec<(PathBuf, &'static str)> {
+        let binary = temp_file("");
+        fs::write(&binary, [CANARY.as_bytes(), b"\xff"].concat()).unwrap();
+        let mut out = special_files();
+        out.push((
+            sized_file(CANARY, MAX_SECRET_FILE_SIZE + 1),
+            "file is larger than 64 KiB",
+        ));
+        out.push((binary, "stream did not contain valid UTF-8"));
+        out
+    }
+
+    /// Removes a file of [`bad_secret_files`], but never a special one: as root, that would
+    /// delete `/dev/zero`.
+    fn remove_temp(path: &Path) {
+        if path.is_file() {
+            fs::remove_file(path).ok();
+        }
+    }
+
+    #[test]
+    fn read_bounded_accepts_up_to_the_limit_without_reallocating() {
+        let path = sized_file("x", 1024);
+        let bytes = read_bounded(&path, 1024).unwrap();
+        assert_eq!((bytes.len(), bytes[0]), (1024, b'x'));
+        assert!(bytes.capacity() > 1024, "allocated once, for the limit");
+        let err = read_bounded(&path, 1023).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        fs::remove_file(path).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_bounded_does_not_block_on_a_fifo() {
+        use std::os::unix::ffi::OsStrExt;
+        let path = temp_file("");
+        fs::remove_file(&path).unwrap();
+        let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        // SAFETY: `name` is a valid NUL-terminated path for the whole call.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        let err = read_bounded(&path, 1024).unwrap_err();
+        assert_eq!(err.to_string(), "not a regular file");
+        fs::remove_file(path).ok();
+    }
+
+    #[test]
+    fn config_file_must_be_a_regular_file_of_at_most_4_mib() {
+        // A comment up to exactly the limit still loads.
+        let fits = temp_file(&format!("#{}", "x".repeat(MAX_CONFIG_FILE_SIZE - 1)));
+        assert_eq!(FileConfig::load(&fits).unwrap(), FileConfig::default());
+
+        let huge = sized_file("http_port = 1\n", MAX_CONFIG_FILE_SIZE + 1);
+        let binary = temp_file("");
+        fs::write(&binary, [CANARY.as_bytes(), b"\xff"].concat()).unwrap();
+        let mut bad = special_files();
+        bad.push((huge.clone(), "file is larger than 4096 KiB"));
+        bad.push((binary.clone(), "stream did not contain valid UTF-8"));
+        for (path, problem) in bad {
+            let err = FileConfig::load(&path).unwrap_err();
+            assert!(matches!(err, ConfigError::ReadFile { .. }), "{err:?}");
+            assert_eq!(
+                err.to_string(),
+                format!("failed to read config file {}: {problem}", path.display())
+            );
+            assert!(!format!("{err:?}").contains(CANARY));
+        }
+        for path in [fits, huge, binary] {
+            fs::remove_file(path).ok();
+        }
+    }
+
+    #[test]
+    fn mitm_passphrase_file_is_resolved_within_bounds() {
+        let good = temp_file("canary-secret\n");
+        let mut cfg = Config {
+            mitm_ca_p12: Some("/ca.p12".into()),
+            mitm_ca_passphrase_file: Some(good.clone()),
+            ..Config::default()
+        };
+        let options = cfg.resolved_mitm_options().unwrap();
+        assert_eq!(options.passphrase.as_deref(), Some(CANARY));
+        assert_eq!(options.passphrase_file, None);
+        assert!(!format!("{options:?}").contains(CANARY));
+        fs::remove_file(good).ok();
+
+        // Exactly the limit is still accepted.
+        let fits = temp_file(&"x".repeat(MAX_SECRET_FILE_SIZE));
+        cfg.mitm_ca_passphrase_file = Some(fits.clone());
+        let options = cfg.resolved_mitm_options().unwrap();
+        assert_eq!(options.passphrase.unwrap().len(), MAX_SECRET_FILE_SIZE);
+        fs::remove_file(fits).ok();
+
+        for (path, problem) in bad_secret_files() {
+            cfg.mitm_ca_passphrase_file = Some(path.clone());
+            let expected = format!(
+                "failed to read passphrase file {}: {problem}",
+                path.display()
+            );
+            let err = cfg.resolved_mitm_options().unwrap_err();
+            assert_eq!(err.to_string(), expected);
+            assert!(!format!("{err:?}").contains(CANARY));
+            let err = cfg.resolve_passphrase().unwrap_err();
+            assert_eq!(err.to_string(), expected);
+            assert!(!format!("{err:?}").contains(CANARY));
+            remove_temp(&path);
+        }
+
+        // An inline passphrase wins, as in the engine, and the file is not read.
+        cfg.mitm_ca_passphrase_file = Some("/definitely/not/here".into());
+        cfg.mitm_ca_passphrase = Some("inline".into());
+        let options = cfg.resolved_mitm_options().unwrap();
+        assert_eq!(options.passphrase.as_deref(), Some("inline"));
+
+        // Nothing is read while MITM is off.
+        let off = Config {
+            mitm_ca_passphrase_file: Some("/definitely/not/here".into()),
+            ..Config::default()
+        };
+        let options = off.resolved_mitm_options().unwrap();
+        assert!(!options.enabled());
+        assert_eq!(options.passphrase, None);
     }
 }
