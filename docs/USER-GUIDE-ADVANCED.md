@@ -47,7 +47,7 @@ Settings are merged in strict order (higher overrides lower):
 | `--mitm-cert-ttl <DURATION>` | `RUSTY_CONDUIT_MITM_CERT_TTL` | `mitm.cert_ttl` | `1h` | In-memory MITM leaf cert TTL (`humantime`, min `10s`) |
 | `--mitm-cert-cache-max-entries <N>` | `RUSTY_CONDUIT_MITM_CERT_CACHE_MAX_ENTRIES` | `mitm.cert_cache_max_entries` | `10240` | Max cached MITM leaf certs (`0` = unlimited). The older TOML key `mitm.cert_cache_max` is still read when `cert_cache_max_entries` is absent, with a startup notice |
 | `--mitm-insecure-host <RULE>` | `RUSTY_CONDUIT_MITM_INSECURE_HOST` | `mitm.insecure_hosts` | *(none)* | Under MITM, accept invalid/self-signed upstream TLS certs for matching destinations (IP, CIDR, FQDN, or `*.domain`; same syntax as `--allow`); repeatable or comma-separated; CLI/env replaces the TOML list |
-| `--mitm-insecure` | `RUSTY_CONDUIT_MITM_INSECURE` | `mitm.insecure` | `false` | **Unsafe** blind trust: skip upstream TLS certificate verification for ALL MITM targets; enabled if set in CLI/env **or** TOML; takes precedence over `--mitm-insecure-host` |
+| `--mitm-insecure` | `RUSTY_CONDUIT_MITM_INSECURE` | `mitm.insecure` | `false` | **Unsafe** blind trust: skip upstream TLS certificate verification for ALL MITM targets; `--mitm-insecure=false` overrides a TOML `true`; takes precedence over `--mitm-insecure-host` |
 | `--mitm-bypass-host <RULE>` | `RUSTY_CONDUIT_MITM_BYPASS_HOST` | `mitm.bypass_hosts` | *(none)* | Under MITM, do **not** intercept `CONNECT`s whose target host matches (IP, CIDR, FQDN, or `*.domain`; same syntax as `--allow`): they get an opaque tunnel instead ([Excluding hosts from MITM](#excluding-hosts-from-mitm)); repeatable or comma-separated; CLI/env replaces the TOML list |
 | `--socks-block-web` | `RUSTY_CONDUIT_SOCKS_BLOCK_WEB` | `socks_block_web` | `false` | Reject HTTP/HTTPS traffic over SOCKS4/4a/5 (works with or without MITM). |
 | `--error-page <PATH>` | `RUSTY_CONDUIT_ERROR_PAGE` | `error_page` | *(built-in page)* | HTML template for proxy-generated HTTP error pages (placeholders `{{status}}`, `{{reason}}`, `{{message}}`, `{{target}}`); upstream responses are never altered ([section 7](#7-custom-proxy-error-pages)) |
@@ -190,7 +190,7 @@ rusty-conduit --config /etc/rusty-conduit/rusty-conduit.toml --http-port 8080
 - Passing `--mitm-ca-passphrase` as a CLI argument (recommends env var or passphrase file).
 - Using `--allow` with `--block-list` or `--block-private` but without `--block` (reminds that the rules are exceptions, not an allowlist).
 
-**`WARN:` startup lines (logged at `INFO`):**
+**`WARN:` startup lines** (about TLS: logged at `ERROR`, so they show at `--log-level ERROR` too; about secrets: at `INFO`):
 - Secrets in clear text or in files open to other users ([Protecting secrets](#protecting-secrets)).
 - While MITM is enabled, `--mitm-insecure` / `mitm.insecure`: upstream HTTPS certificates are not verified for any destination.
 - While MITM is enabled, `--mitm-insecure-host` / `mitm.insecure_hosts`: names the count and list of rules whose upstream verification is skipped.

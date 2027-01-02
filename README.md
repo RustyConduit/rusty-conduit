@@ -41,6 +41,8 @@ curl -x http://127.0.0.1:3128 https://example.com/
 curl --socks5-hostname 127.0.0.1:1080 https://example.com/
 ```
 
+Check that a download was built by this repository's release workflow with `gh attestation verify <file> --repo RustyConduit/rusty-conduit` (from v2.8.0 on).
+
 Run locally with a blocklist, or multiplex HTTP and SOCKS on one port with live debug logs:
 
 ```sh
