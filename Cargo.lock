@@ -1314,8 +1314,8 @@ dependencies = [
 
 [[package]]
 name = "rusty-conduit-engine"
-version = "1.0.0-rc.1"
-source = "git+https://github.com/RustyConduit/rusty-conduit-engine?tag=v1.0.0-rc.1#62ba5599dded8cd26cb87152442a396d8aab8a20"
+version = "1.0.0-rc.2"
+source = "git+https://github.com/RustyConduit/rusty-conduit-engine?tag=v1.0.0-rc.2#6ba64cd13596f2da8b07959d4842edafa43736cf"
 dependencies = [
  "arc-swap",
  "base64",
