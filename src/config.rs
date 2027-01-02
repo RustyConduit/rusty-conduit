@@ -9,7 +9,6 @@
 //! by [`Config::merge`], and checked by [`Config::validate`].
 
 use std::ffi::OsString;
-use std::fmt;
 use std::fs;
 use std::io::{self, Read};
 use std::net::{IpAddr, Ipv4Addr};
@@ -37,6 +36,7 @@ use rusty_conduit_engine::cli_support::file::{
 use rusty_conduit_engine::cli_support::secrets::{
     check_secret_file_permissions, inline_secret_warning,
 };
+use rusty_conduit_engine::secret::Secret;
 
 /// Default bind address.
 pub const DEFAULT_BIND: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
@@ -302,14 +302,14 @@ fn utf8(bytes: &[u8]) -> io::Result<&str> {
 
 /// Reads a passphrase file of at most 64 KiB, without one trailing newline, as the engine does.
 /// Errors never show the content.
-fn read_secret_file(path: &Path) -> io::Result<String> {
+fn read_secret_file(path: &Path) -> io::Result<Secret> {
     let bytes = read_bounded(path, MAX_SECRET_FILE_SIZE)?;
     let text = utf8(&bytes)?;
     let secret = text
         .strip_suffix("\r\n")
         .or_else(|| text.strip_suffix('\n'))
         .unwrap_or(text);
-    Ok(secret.to_string())
+    Ok(secret.into())
 }
 
 impl FileConfig {
@@ -349,7 +349,7 @@ impl FileConfig {
 pub use crate::mitm::CaSource;
 
 /// Fully merged configuration.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     pub config_path: Option<PathBuf>,
     pub bind: IpAddr,
@@ -378,7 +378,7 @@ pub struct Config {
     pub mitm_ca_cert: Option<PathBuf>,
     pub mitm_ca_key: Option<PathBuf>,
     pub mitm_ca_p12: Option<PathBuf>,
-    pub mitm_ca_passphrase: Option<String>,
+    pub mitm_ca_passphrase: Option<Secret>,
     pub mitm_ca_passphrase_file: Option<PathBuf>,
     pub mitm_cert_ttl: Duration,
     /// Maximum cached MITM leaf certificates (`0` = unlimited).
@@ -406,53 +406,6 @@ pub struct Config {
     pub file_secrets: Vec<String>,
     /// Notices produced while merging the config file (for example a deprecated key).
     pub file_notices: Vec<String>,
-}
-
-impl fmt::Debug for Config {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Config")
-            .field("config_path", &self.config_path)
-            .field("bind", &self.bind)
-            .field("http_port", &self.http_port)
-            .field("socks_port", &self.socks_port)
-            .field("auth", &self.auth)
-            .field("max_connections", &self.max_connections)
-            .field("tcp_keepalive", &self.tcp_keepalive)
-            .field("tcp_keepalive_interval", &self.tcp_keepalive_interval)
-            .field("tcp_keepalive_retries", &self.tcp_keepalive_retries)
-            .field("allow", &self.allow)
-            .field("block", &self.block)
-            .field("block_lists", &self.block_lists)
-            .field("allow_missing_block_list", &self.allow_missing_block_list)
-            .field("block_private", &self.block_private)
-            .field("mitm_ca_cert", &self.mitm_ca_cert)
-            .field("mitm_ca_key", &self.mitm_ca_key)
-            .field("mitm_ca_p12", &self.mitm_ca_p12)
-            .field(
-                "mitm_ca_passphrase",
-                &self.mitm_ca_passphrase.as_ref().map(|_| "<redacted>"),
-            )
-            .field("mitm_ca_passphrase_file", &self.mitm_ca_passphrase_file)
-            .field("mitm_cert_ttl", &self.mitm_cert_ttl)
-            .field(
-                "mitm_cert_cache_max_entries",
-                &self.mitm_cert_cache_max_entries,
-            )
-            .field("mitm_insecure_hosts", &self.mitm_insecure_hosts)
-            .field("mitm_bypass_hosts", &self.mitm_bypass_hosts)
-            .field("mitm_insecure", &self.mitm_insecure)
-            .field("socks_block_web", &self.socks_block_web)
-            .field("error_page", &self.error_page)
-            .field("log_level", &self.log_level)
-            .field("log_format", &self.log_format)
-            .field("http_access_log", &self.http_access_log)
-            .field("socks_log", &self.socks_log)
-            .field("passphrase_from_cli", &self.passphrase_from_cli)
-            .field("auth_password_from_cli", &self.auth_password_from_cli)
-            .field("file_secrets", &self.file_secrets)
-            .field("file_notices", &self.file_notices)
-            .finish()
-    }
 }
 
 impl Default for Config {
@@ -682,11 +635,11 @@ impl Config {
 
     /// The configured TCP keepalive parameters, or `None` when keepalive is disabled.
     pub fn tcp_keepalive_settings(&self) -> Option<KeepaliveSettings> {
-        (!self.tcp_keepalive.is_zero()).then_some(KeepaliveSettings {
-            idle: self.tcp_keepalive,
-            interval: self.tcp_keepalive_interval,
-            retries: self.tcp_keepalive_retries,
-        })
+        (!self.tcp_keepalive.is_zero()).then_some(KeepaliveSettings::new(
+            self.tcp_keepalive,
+            self.tcp_keepalive_interval,
+            self.tcp_keepalive_retries,
+        ))
     }
 
     /// The configured destination filter, or `None` when unfiltered. With blocklist files,
@@ -821,7 +774,7 @@ impl Config {
         if options.enabled() && options.passphrase.is_none() {
             if let Some(path) = options.passphrase_file.take() {
                 let passphrase =
-                    read_secret_file(&path).map_err(|source| PassphraseError { path, source })?;
+                    read_secret_file(&path).map_err(|source| PassphraseError::new(path, source))?;
                 options.passphrase = Some(passphrase);
             }
         }
@@ -891,7 +844,7 @@ impl Config {
 
     /// Resolve the CA passphrase from the inline value or the passphrase file
     /// (a regular file of at most 64 KiB; trailing `\n` / `\r\n` trimmed).
-    pub fn resolve_passphrase(&self) -> Result<Option<String>, ConfigError> {
+    pub fn resolve_passphrase(&self) -> Result<Option<Secret>, ConfigError> {
         if let Some(p) = &self.mitm_ca_passphrase {
             return Ok(Some(p.clone()));
         }
@@ -1022,6 +975,7 @@ impl Config {
         let mitm = match self.ca_source() {
             Some(CaSource::Pem { .. }) => "on(pem)",
             Some(CaSource::Pkcs12 { .. }) => "on(pkcs12)",
+            Some(_) => "on",
             None => "off",
         };
         let keepalive = match self.tcp_keepalive_settings() {
@@ -1394,7 +1348,10 @@ socks_block_web = true
         let _env = EnvGuard::new(&[]);
         let cfg = Config::merge(cli(&["--mitm-ca-passphrase", "s3cret"]), None).unwrap();
         assert!(cfg.passphrase_from_cli);
-        assert_eq!(cfg.mitm_ca_passphrase.as_deref(), Some("s3cret"));
+        assert_eq!(
+            cfg.mitm_ca_passphrase.as_ref().map(Secret::expose),
+            Some("s3cret")
+        );
         assert!(cfg
             .notices()
             .iter()
@@ -1405,7 +1362,10 @@ socks_block_web = true
         let _env = EnvGuard::new(&[("RUSTY_CONDUIT_MITM_CA_PASSPHRASE", "s3cret")]);
         let cfg = Config::merge(cli(&[]), None).unwrap();
         assert!(!cfg.passphrase_from_cli);
-        assert_eq!(cfg.mitm_ca_passphrase.as_deref(), Some("s3cret"));
+        assert_eq!(
+            cfg.mitm_ca_passphrase.as_ref().map(Secret::expose),
+            Some("s3cret")
+        );
         assert!(cfg.notices().is_empty());
     }
 
@@ -1417,17 +1377,26 @@ socks_block_web = true
             ..Config::default()
         };
         assert_eq!(
-            cfg.resolve_passphrase().unwrap().as_deref(),
+            cfg.resolve_passphrase()
+                .unwrap()
+                .as_ref()
+                .map(Secret::expose),
             Some("hunter2")
         );
         fs::write(&path, "hunter2\r\n").unwrap();
         assert_eq!(
-            cfg.resolve_passphrase().unwrap().as_deref(),
+            cfg.resolve_passphrase()
+                .unwrap()
+                .as_ref()
+                .map(Secret::expose),
             Some("hunter2")
         );
         fs::write(&path, "with space ").unwrap();
         assert_eq!(
-            cfg.resolve_passphrase().unwrap().as_deref(),
+            cfg.resolve_passphrase()
+                .unwrap()
+                .as_ref()
+                .map(Secret::expose),
             Some("with space ")
         );
         fs::remove_file(path).ok();
@@ -1894,11 +1863,11 @@ allow = ["example.com", "192.168.0.0/16"]
         let cfg = load(&["--config", p]).unwrap();
         assert_eq!(
             cfg.tcp_keepalive_settings(),
-            Some(KeepaliveSettings {
-                idle: Duration::from_secs(120),
-                interval: Duration::from_secs(20),
-                retries: 3,
-            })
+            Some(KeepaliveSettings::new(
+                Duration::from_secs(120),
+                Duration::from_secs(20),
+                3
+            ))
         );
         drop(_env);
 
@@ -2471,7 +2440,10 @@ allow = ["example.com", "192.168.0.0/16"]
             ..Config::default()
         };
         let options = cfg.resolved_mitm_options().unwrap();
-        assert_eq!(options.passphrase.as_deref(), Some(CANARY));
+        assert_eq!(
+            options.passphrase.as_ref().map(Secret::expose),
+            Some(CANARY)
+        );
         assert_eq!(options.passphrase_file, None);
         assert!(!format!("{options:?}").contains(CANARY));
         fs::remove_file(good).ok();
@@ -2480,7 +2452,10 @@ allow = ["example.com", "192.168.0.0/16"]
         let fits = temp_file(&"x".repeat(MAX_SECRET_FILE_SIZE));
         cfg.mitm_ca_passphrase_file = Some(fits.clone());
         let options = cfg.resolved_mitm_options().unwrap();
-        assert_eq!(options.passphrase.unwrap().len(), MAX_SECRET_FILE_SIZE);
+        assert_eq!(
+            options.passphrase.unwrap().expose().len(),
+            MAX_SECRET_FILE_SIZE
+        );
         fs::remove_file(fits).ok();
 
         for (path, problem) in bad_secret_files() {
@@ -2502,7 +2477,10 @@ allow = ["example.com", "192.168.0.0/16"]
         cfg.mitm_ca_passphrase_file = Some("/definitely/not/here".into());
         cfg.mitm_ca_passphrase = Some("inline".into());
         let options = cfg.resolved_mitm_options().unwrap();
-        assert_eq!(options.passphrase.as_deref(), Some("inline"));
+        assert_eq!(
+            options.passphrase.as_ref().map(Secret::expose),
+            Some("inline")
+        );
 
         // Nothing is read while MITM is off.
         let off = Config {

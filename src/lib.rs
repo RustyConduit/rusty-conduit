@@ -12,7 +12,7 @@ pub use rusty_conduit_engine::cli_support::{fdlimit, preflight};
 #[cfg(test)]
 mod test_support;
 
-pub use rusty_conduit_engine::{filter, http, logging, mitm, mux, net, routing, server, socks};
+pub use rusty_conduit_engine::{filter, http, logging, mitm, net, routing, server, socks};
 pub use server::EngineHandlers;
 
 use std::io::Write;
@@ -56,12 +56,20 @@ pub fn log_startup(cfg: &Config, logger: &Logger) {
     for notice in cfg.notices() {
         logger.info(notice);
     }
-    // Unverified TLS must show even at `--log-level ERROR`.
     for warning in tls_warnings(cfg) {
-        logger.error(warning);
+        log_line(logger, &warning);
     }
     for warning in secret_warnings(cfg, true) {
-        logger.info(warning);
+        log_line(logger, &warning);
+    }
+}
+
+/// Log a line that `validate` prints: at `WARN`, without the prefix, when it starts with `WARN:`,
+/// otherwise at `INFO`.
+fn log_line(logger: &Logger, line: &str) {
+    match line.strip_prefix("WARN: ") {
+        Some(warning) => logger.warn(warning),
+        None => logger.info(line),
     }
 }
 
@@ -483,26 +491,25 @@ mod tests {
         }
     }
 
-    /// Unverified TLS is reported at every level that reports errors; exposed secrets are not.
+    /// Warnings have a level of their own, above `INFO` and below `ERROR`.
     #[test]
-    fn tls_warnings_show_at_log_level_error() {
+    fn tls_warnings_show_at_log_level_warn() {
         let cfg = Config {
             mitm_ca_p12: Some("/ca.p12".into()),
             mitm_insecure: true,
             ..Config::default()
         };
-        let out = LogOut::default();
-        log_startup(
-            &cfg,
-            &Logger::with_writer(LogLevel::Error, Box::new(out.clone())),
-        );
-        let text = String::from_utf8(out.0.lock().unwrap().clone()).unwrap();
+        let log_at = |level| {
+            let out = LogOut::default();
+            log_startup(&cfg, &Logger::with_writer(level, Box::new(out.clone())));
+            let bytes = out.0.lock().unwrap().clone();
+            String::from_utf8(bytes).unwrap()
+        };
+        assert_eq!(log_at(LogLevel::Error), "");
+        let text = log_at(LogLevel::Warn);
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines.len(), 1, "{lines:?}");
-        assert!(
-            lines[0].contains("ERROR   WARN: MITM blind-trust"),
-            "{lines:?}"
-        );
+        assert!(lines[0].contains(" WARN    MITM blind-trust"), "{lines:?}");
     }
 
     /// Origin replying with a fixed HTTP/1.1 response and then closing.
@@ -655,7 +662,7 @@ mod tests {
     /// MITM wiring through `build_engines` + the real server on a multiplexed port.
     #[tokio::test]
     async fn mitm_active_through_server_wiring() {
-        use crate::http::mitm_tunnel::client_config_with_roots;
+        use crate::http::client_config_with_roots;
         use crate::test_support as mt;
         use crate::test_support::test_ca;
         use http_body_util::BodyExt;
@@ -735,7 +742,7 @@ mod tests {
 
     #[tokio::test]
     async fn socks_web_guard_installed_with_or_without_mitm() {
-        use crate::http::mitm_tunnel::client_config_with_roots;
+        use crate::http::client_config_with_roots;
         use crate::test_support::test_ca;
 
         let dir = std::env::temp_dir().join(format!("rc-lib-guard-{}", std::process::id()));
