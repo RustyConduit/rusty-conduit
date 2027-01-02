@@ -56,16 +56,24 @@ pub fn log_startup(cfg: &Config, logger: &Logger) {
     for notice in cfg.notices() {
         logger.info(notice);
     }
-    for warning in warnings(cfg, true) {
+    // Unverified TLS must show even at `--log-level ERROR`.
+    for warning in tls_warnings(cfg) {
+        logger.error(warning);
+    }
+    for warning in secret_warnings(cfg, true) {
         logger.info(warning);
     }
 }
 
-/// The `WARN:` lines of startup and `validate`. `look_at_files` adds those about the permissions
-/// of secret files.
-fn warnings(cfg: &Config, look_at_files: bool) -> Vec<String> {
-    let mut out = cfg.mitm_tls_warnings();
-    out.extend(cfg.inline_secret_warnings());
+/// The `WARN:` lines about TLS certificates that are not verified.
+fn tls_warnings(cfg: &Config) -> Vec<String> {
+    cfg.mitm_tls_warnings()
+}
+
+/// The `WARN:` lines about exposed secrets. `look_at_files` adds those about the permissions of
+/// secret files.
+fn secret_warnings(cfg: &Config, look_at_files: bool) -> Vec<String> {
+    let mut out = cfg.inline_secret_warnings();
     if look_at_files {
         out.extend(cfg.secret_file_warnings());
     }
@@ -390,7 +398,10 @@ pub fn cmd_validate(cli: CliInput, out: &mut dyn Write, err: &mut dyn Write) -> 
             for notice in cfg.notices() {
                 let _ = writeln!(out, "{notice}");
             }
-            for warning in warnings(&cfg, !settings_only) {
+            let lines = tls_warnings(&cfg)
+                .into_iter()
+                .chain(secret_warnings(&cfg, !settings_only));
+            for warning in lines {
                 let _ = writeln!(out, "{warning}");
             }
             if !settings_only {
@@ -457,6 +468,42 @@ mod tests {
 
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
     use tokio::net::{TcpListener, TcpStream};
+
+    /// Collects what a [`Logger`] writes.
+    #[derive(Clone, Default)]
+    struct LogOut(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for LogOut {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Unverified TLS is reported at every level that reports errors; exposed secrets are not.
+    #[test]
+    fn tls_warnings_show_at_log_level_error() {
+        let cfg = Config {
+            mitm_ca_p12: Some("/ca.p12".into()),
+            mitm_insecure: true,
+            ..Config::default()
+        };
+        let out = LogOut::default();
+        log_startup(
+            &cfg,
+            &Logger::with_writer(LogLevel::Error, Box::new(out.clone())),
+        );
+        let text = String::from_utf8(out.0.lock().unwrap().clone()).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(
+            lines[0].contains("ERROR   WARN: MITM blind-trust"),
+            "{lines:?}"
+        );
+    }
 
     /// Origin replying with a fixed HTTP/1.1 response and then closing.
     async fn spawn_origin() -> SocketAddr {
