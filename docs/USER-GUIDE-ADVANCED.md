@@ -51,7 +51,7 @@ Settings are merged in strict order (higher overrides lower):
 | `--mitm-bypass-host <RULE>` | `RUSTY_CONDUIT_MITM_BYPASS_HOST` | `mitm.bypass_hosts` | *(none)* | Under MITM, do **not** intercept `CONNECT`s whose target host matches (IP, CIDR, FQDN, or `*.domain`; same syntax as `--allow`): they get an opaque tunnel instead ([Excluding hosts from MITM](#excluding-hosts-from-mitm)); repeatable or comma-separated; CLI/env replaces the TOML list |
 | `--socks-block-web` | `RUSTY_CONDUIT_SOCKS_BLOCK_WEB` | `socks_block_web` | `false` | Reject HTTP/HTTPS traffic over SOCKS4/4a/5 (works with or without MITM). |
 | `--error-page <PATH>` | `RUSTY_CONDUIT_ERROR_PAGE` | `error_page` | *(built-in page)* | HTML template for proxy-generated HTTP error pages (placeholders `{{status}}`, `{{reason}}`, `{{message}}`, `{{target}}`); upstream responses are never altered ([section 7](#7-custom-proxy-error-pages)) |
-| `--log-level <LEVEL>` | `RUSTY_CONDUIT_LOG_LEVEL` | `logging.level` | `INFO` | `QUIET`, `FATAL`, `ERROR`, `INFO`, `DEBUG`, `VERBOSE` (case-insensitive) |
+| `--log-level <LEVEL>` | `RUSTY_CONDUIT_LOG_LEVEL` | `logging.level` | `INFO` | `QUIET`, `FATAL`, `ERROR`, `WARN`, `INFO`, `DEBUG`, `VERBOSE` (case-insensitive) |
 | `--log-format <FMT>` | `RUSTY_CONDUIT_LOG_FORMAT` | `logging.format` | `text` | Access/SOCKS log format: `text` (logfmt) or `json` (NDJSON) |
 | `--http-access-log <PATH>` | `RUSTY_CONDUIT_HTTP_ACCESS_LOG` | `logging.http_access_log` | *(none)* | File path for HTTP/HTTPS access log (append mode) |
 | `--socks-log <PATH>` | `RUSTY_CONDUIT_SOCKS_LOG` | `logging.socks_log` | *(none)* | File path for SOCKS connection log (append mode) |
@@ -88,7 +88,7 @@ The proxy also refuses requests to its own listeners (`403`, or a SOCKS rejectio
 
 ### Protecting secrets
 
-Prefer files that only their owner can read (`chmod 600`). At startup and in `validate`, a `WARN:` line reports:
+Prefer files that only their owner can read (`chmod 600`). At startup and in `validate`, a `WARN` line reports:
 
 - a password or passphrase in clear text on the command line or in the TOML file (`auth.password`, `mitm.ca_passphrase`);
 - on Linux and macOS, a secret file that other users can access: `auth.password_file`, `mitm.ca_passphrase_file`, `mitm.ca_key`, `mitm.ca_p12`, and the `--config` file if it holds a secret itself.
@@ -190,7 +190,7 @@ rusty-conduit --config /etc/rusty-conduit/rusty-conduit.toml --http-port 8080
 - Passing `--mitm-ca-passphrase` as a CLI argument (recommends env var or passphrase file).
 - Using `--allow` with `--block-list` or `--block-private` but without `--block` (reminds that the rules are exceptions, not an allowlist).
 
-**`WARN:` startup lines** (about TLS: logged at `ERROR`, so they show at `--log-level ERROR` too; about secrets: at `INFO`):
+**`WARN` startup lines** (hidden at `--log-level ERROR`):
 - Secrets in clear text or in files open to other users ([Protecting secrets](#protecting-secrets)).
 - While MITM is enabled, `--mitm-insecure` / `mitm.insecure`: upstream HTTPS certificates are not verified for any destination.
 - While MITM is enabled, `--mitm-insecure-host` / `mitm.insecure_hosts`: names the count and list of rules whose upstream verification is skipped.

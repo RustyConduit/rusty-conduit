@@ -23,7 +23,7 @@ use tokio_util::sync::CancellationToken;
 
 use rusty_conduit::build_engines;
 use rusty_conduit::config::Config;
-use rusty_conduit::http::mitm_tunnel::client_config_with_roots;
+use rusty_conduit::http::client_config_with_roots;
 use rusty_conduit::logging::{AccessLogConfig, AccessLogger, LogFormat, LogLevel, Logger};
 use rusty_conduit::mitm::{crypto_provider, MitmState};
 use rusty_conduit::server::{ListenPlan, ProtocolHandlers, Server, ShutdownReport};

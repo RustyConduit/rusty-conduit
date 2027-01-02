@@ -34,7 +34,7 @@ use x509_parser::extensions::GeneralName;
 
 use rusty_conduit::build_engines;
 use rusty_conduit::config::Config;
-use rusty_conduit::http::mitm_tunnel::client_config_with_roots;
+use rusty_conduit::http::client_config_with_roots;
 use rusty_conduit::logging::{AccessLogConfig, AccessLogger, LogFormat, LogLevel, Logger};
 use rusty_conduit::mitm::ca::CaMaterial;
 use rusty_conduit::mitm::signer::LeafSigner;
